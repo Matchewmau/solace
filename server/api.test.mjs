@@ -4,7 +4,7 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterAll, describe, expect, it } from "vitest";
 import { authed } from "./test-auth.mjs";
-import { createApp } from "./app.mjs";
+import { createApp } from "./lan-app.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "solace-api-test-"));
 const dbPath = join(dir, "api-test.db");

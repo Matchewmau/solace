@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { authed } from "./test-auth.mjs";
-import { createApp } from "./app.mjs";
+import { createApp } from "./lan-app.mjs";
 import { seedMenu } from "./db/seed-menu.mjs";
 import { seedRecipes } from "./db/seed-recipes.mjs";
 import { seedStock } from "./db/seed-stock.mjs";

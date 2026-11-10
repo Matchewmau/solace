@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { createApp } from "./app.mjs";
+import { createApp } from "./lan-app.mjs";
 import { authed } from "./test-auth.mjs";
 
 // Default-credential app: solace / solace123.

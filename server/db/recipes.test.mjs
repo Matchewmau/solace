@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { afterAll, describe, expect, it } from "vitest";
-import { createApp } from "../app.mjs";
+import { createApp } from "../lan-app.mjs";
 import { MENU } from "./menu-data.mjs";
 import { RECIPES } from "./recipe-data.mjs";
 import { seedMenu } from "./seed-menu.mjs";

@@ -4,10 +4,10 @@
 // menu + recipes when their tables are empty (schema.sql is applied with
 // IF NOT EXISTS on every boot).
 // Shared login: SOLACE_USER / SOLACE_PASS (defaults solace / solace123) gate
-// all /api except POST /api/auth/login (see app.mjs).
+// all /api except POST /api/auth/login (see lan-app.mjs).
 // Boot backup (Task 15): SOLACE_BACKUP_DIR (default
 // server/backups/), SOLACE_BACKUP_KEEP (default 14).
-import { createApp } from "./app.mjs";
+import { createApp } from "./lan-app.mjs";
 import {
   backupDirFromEnv,
   backupKeepFromEnv,

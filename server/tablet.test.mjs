@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
-import { createApp } from "./app.mjs";
+import { createApp } from "./lan-app.mjs";
 
 function makeApp(opts) {
   const dir = mkdtempSync(join(tmpdir(), "solace-tablet-test-"));
