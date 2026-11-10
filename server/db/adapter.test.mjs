@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
+import { createPoolAdapter } from "./adapter.mjs";
 import { createPgliteDb } from "./pglite.mjs";
 import { isConstraintViolation } from "./sql.mjs";
 
@@ -79,5 +80,114 @@ describe("adapter", () => {
     );
     const rows = await db.all("select n from counter order by n");
     expect(rows.map((r) => r.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  });
+});
+
+function fakePool({ rows = [], rowCount = 0 } = {}) {
+  const calls = [];
+  let ended = false;
+  let released = false;
+  const client = {
+    async query(text, params = []) {
+      calls.push({ target: "client", text, params });
+      return { rows, rowCount };
+    },
+    release() {
+      released = true;
+    },
+  };
+  return {
+    calls,
+    client,
+    async query(text, params = []) {
+      calls.push({ target: "pool", text, params });
+      return { rows, rowCount };
+    },
+    async connect() {
+      return client;
+    },
+    async end() {
+      ended = true;
+    },
+    get ended() {
+      return ended;
+    },
+    get released() {
+      return released;
+    },
+  };
+}
+
+describe("pool adapter (production driver path)", () => {
+  it("routes pool queries and converts placeholders", async () => {
+    const pool = fakePool({ rows: [{ id: 7 }], rowCount: 1 });
+    const db = createPoolAdapter(pool);
+
+    expect(await db.all("select * from t where id = ? and name = ?", [7, "a"])).toEqual([
+      { id: 7 },
+    ]);
+    expect(
+      await db.run("insert into t (name) values (?) returning id", ["a"]),
+    ).toEqual({ changes: 1, lastInsertRowid: 7 });
+    await db.exec("select 1");
+
+    expect(pool.calls).toEqual([
+      {
+        target: "pool",
+        text: "select * from t where id = $1 and name = $2",
+        params: [7, "a"],
+      },
+      {
+        target: "pool",
+        text: "insert into t (name) values ($1) returning id",
+        params: ["a"],
+      },
+      { target: "pool", text: "select 1", params: [] },
+    ]);
+  });
+
+  it("commits a transaction on one pooled client and releases it", async () => {
+    const pool = fakePool({ rows: [{ id: 1 }], rowCount: 1 });
+    const db = createPoolAdapter(pool);
+
+    const result = await db.tx(async (tx) => {
+      await tx.run("insert into t (name) values (?) returning id", ["a"]);
+      return "done";
+    });
+
+    expect(result).toBe("done");
+    expect(pool.calls.map((call) => call.text)).toEqual([
+      "begin",
+      "insert into t (name) values ($1) returning id",
+      "commit",
+    ]);
+    expect(pool.calls.every((call) => call.target === "client")).toBe(true);
+    expect(pool.released).toBe(true);
+  });
+
+  it("rolls back a failed transaction and still releases the client", async () => {
+    const pool = fakePool();
+    const db = createPoolAdapter(pool);
+
+    await expect(
+      db.tx(async (tx) => {
+        await tx.run("insert into t (name) values (?)", ["a"]);
+        throw new Error("boom");
+      }),
+    ).rejects.toThrow("boom");
+
+    expect(pool.calls.map((call) => call.text)).toEqual([
+      "begin",
+      "insert into t (name) values ($1)",
+      "rollback",
+    ]);
+    expect(pool.released).toBe(true);
+  });
+
+  it("closes the pool", async () => {
+    const pool = fakePool();
+    const db = createPoolAdapter(pool);
+    await db.close();
+    expect(pool.ended).toBe(true);
   });
 });
