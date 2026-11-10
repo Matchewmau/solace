@@ -205,4 +205,129 @@ export function registerSalesRoutes(app, { db }) {
     if (!sale) return sendError(res, 404, "sale not found");
     res.json(sale);
   });
+
+  // Hard-delete an unpaid sale. Paid sales are financially settled and stay
+  // in the ledger; deleting one is refused. Items go first inside the same
+  // transaction so a failure can never leave orphaned lines. The sale_days
+  // counter is intentionally left alone: order numbers never recycle.
+  app.delete("/api/sales/:id", async (req, res) => {
+    const id = parseId(req.params.id);
+    const sale = id
+      ? await db.get("SELECT id, paid FROM sales WHERE id = ?", [id])
+      : undefined;
+    if (!sale) return sendError(res, 404, "sale not found");
+    if (sale.paid === 1) {
+      return sendError(res, 400, "cannot delete a paid sale");
+    }
+    await db.tx(async (tx) => {
+      await tx.run("DELETE FROM sale_items WHERE sale_id = ?", [id]);
+      await tx.run("DELETE FROM sales WHERE id = ?", [id]);
+    });
+    res.status(204).end();
+  });
+
+  // Reversible void/paid flags: {voided?: 0|1, paid?: 0|1}, at least one
+  // present. Unvoid (0) restores the sale to totals. paid 1 may also carry
+  // received_cents (cash tender): stored with change_cents = received − total.
+  // paid 0 clears both tender columns; paid 1 without received_cents (GCash)
+  // leaves them as-is.
+  app.patch("/api/sales/:id", async (req, res) => {
+    const id = parseId(req.params.id);
+    const current = id
+      ? await db.get(`SELECT ${SALE_COLS} FROM sales WHERE id = ?`, [id])
+      : undefined;
+    if (!current) return sendError(res, 404, "sale not found");
+    const body = req.body ?? {};
+    const { voided = current.voided, paid = current.paid } = body;
+    const receivedGiven = body.received_cents !== undefined;
+    if (body.voided === undefined && body.paid === undefined && !receivedGiven) {
+      return sendError(res, 400, "voided must be 0 or 1");
+    }
+    if (voided !== 0 && voided !== 1) {
+      return sendError(res, 400, "voided must be 0 or 1");
+    }
+    if (paid !== 0 && paid !== 1) {
+      return sendError(res, 400, "paid must be 0 or 1");
+    }
+    if (receivedGiven && paid !== 1) {
+      return sendError(res, 400, "received_cents requires paid");
+    }
+    if (receivedGiven && (!isInt(body.received_cents) || body.received_cents < 0)) {
+      return sendError(res, 400, "received_cents must be a non-negative integer");
+    }
+    if (receivedGiven && body.received_cents < current.total_cents) {
+      return sendError(res, 400, "received_cents must cover the total");
+    }
+    const received =
+      paid === 1 && receivedGiven
+        ? body.received_cents
+        : paid === 0
+          ? null
+          : current.received_cents;
+    const change =
+      paid === 1 && receivedGiven
+        ? body.received_cents - current.total_cents
+        : paid === 0
+          ? null
+          : current.change_cents;
+    await db.run(
+      "UPDATE sales SET voided = ?, paid = ?, received_cents = ?, change_cents = ? WHERE id = ?",
+      [voided, paid, received, change, id],
+    );
+    res.json(await saleWithItems(db, id));
+  });
+
+  // Replace a sale's items, recomputing total_cents from ACTIVE prices with
+  // the same rules as POST (client totals ignored). Refused on voided sales:
+  // unvoid first. Shop practice is void + re-ring; this endpoint exists so
+  // corrections stay server-priced without deleting history.
+  app.put("/api/sales/:id/items", async (req, res) => {
+    const id = parseId(req.params.id);
+    const current = id
+      ? await db.get(`SELECT ${SALE_COLS} FROM sales WHERE id = ?`, [id])
+      : undefined;
+    if (!current) return sendError(res, 404, "sale not found");
+    if (current.voided === 1) {
+      return sendError(res, 400, "unvoid sale before editing items");
+    }
+    const { items, payment } = req.body ?? {};
+    // Payment may ride along on an unpaid edit (Done sends the current
+    // method). Paid sales are locked: switching method after settlement
+    // would desync received/change accounting, so only the same method
+    // passes. Omitting payment keeps the sale's stored method.
+    if (payment !== undefined) {
+      if (payment !== "cash" && payment !== "gcash") {
+        return sendError(res, 400, "payment must be 'cash' or 'gcash'");
+      }
+      if (current.paid === 1 && payment !== current.payment) {
+        return sendError(res, 400, "cannot change payment on a paid sale");
+      }
+    }
+    const nextPayment = payment === undefined ? current.payment : payment;
+    const resolved = await resolveItemLines(items);
+    if (resolved.error) {
+      return sendError(res, 400, resolved.error);
+    }
+    const lines = resolved.lines;
+    const total = lines.reduce(
+      (sum, line) => sum + line.unit_price_cents * line.qty,
+      0,
+    );
+    await db.tx(async (tx) => {
+      await tx.run("DELETE FROM sale_items WHERE sale_id = ?", [id]);
+      for (const line of lines) {
+        await tx.run(
+          `INSERT INTO sale_items
+             (sale_id, menu_item_id, qty, unit_price_cents, variant)
+           VALUES (?, ?, ?, ?, ?)`,
+          [id, line.menu_item_id, line.qty, line.unit_price_cents, line.variant],
+        );
+      }
+      await tx.run(
+        "UPDATE sales SET total_cents = ?, payment = ? WHERE id = ?",
+        [total, nextPayment, id],
+      );
+    });
+    res.json(await saleWithItems(db, id));
+  });
 }
