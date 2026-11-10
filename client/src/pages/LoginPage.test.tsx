@@ -2,14 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "../components/AuthProvider";
-import { clearStoredAuth } from "../lib/auth";
+import { setSessionState } from "../lib/auth";
 import LoginPage from "./LoginPage";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  clearStoredAuth();
-  localStorage.clear();
+  setSessionState("unknown");
 });
 
 function ok(data: unknown, status = 200): Response {
@@ -35,6 +34,7 @@ function stubLogin(succeeds: boolean) {
 
 /** /login renders the real page; /dashboard is a stub we can navigate to. */
 function renderLogin() {
+  setSessionState("out");
   return render(
     <MemoryRouter initialEntries={["/login"]}>
       <AuthProvider>
@@ -48,7 +48,7 @@ function renderLogin() {
 }
 
 describe("LoginPage", () => {
-  it("renders the form with the username focused and the LAN note", () => {
+  it("renders the form with the username focused and the address note", () => {
     stubLogin(true);
     renderLogin();
 
@@ -59,7 +59,7 @@ describe("LoginPage", () => {
     expect(screen.getByRole("button", { name: "Log in" })).toBeDefined();
     expect(
       screen.getByText(
-        "Open orders live in this browser — use one address (the LAN IP) consistently.",
+        "Open orders live in this browser — use the same address every shift.",
       ),
     ).toBeDefined();
   });

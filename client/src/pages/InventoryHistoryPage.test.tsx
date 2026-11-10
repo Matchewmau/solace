@@ -4,14 +4,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { AuthProvider } from "../components/AuthProvider";
 import { routes } from "../routes";
-import { clearStoredAuth, setStoredAuth } from "../lib/auth";
+import { setSessionState } from "../lib/auth";
 import type { StockItem, StockMovement } from "../api/stock";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  clearStoredAuth();
-  localStorage.clear();
+  setSessionState("unknown");
 });
 
 const items: StockItem[] = [
@@ -98,7 +97,7 @@ function renderAt(path: string) {
 
 describe("InventoryHistoryPage (own route)", () => {
   it("GET /inventory/history?item=1 humanizes reasons and shows item context", async () => {
-    setStoredAuth("solace123");
+    setSessionState("in");
     stubFetch();
     renderAt("/inventory/history?item=1");
 
@@ -135,7 +134,7 @@ describe("InventoryHistoryPage (own route)", () => {
   });
 
   it("unknown item id shows an error, not a table", async () => {
-    setStoredAuth("solace123");
+    setSessionState("in");
     stubFetch();
     renderAt("/inventory/history?item=999");
 
@@ -144,7 +143,7 @@ describe("InventoryHistoryPage (own route)", () => {
   });
 
   it("missing ?item= shows an error, not a table", async () => {
-    setStoredAuth("solace123");
+    setSessionState("in");
     stubFetch();
     renderAt("/inventory/history");
 
@@ -153,7 +152,7 @@ describe("InventoryHistoryPage (own route)", () => {
   });
 
   it("Inventory row History button navigates to that route", async () => {
-    setStoredAuth("solace123");
+    setSessionState("in");
     stubFetch();
     renderAt("/inventory");
     await screen.findByText("Milk");
@@ -171,7 +170,7 @@ describe("InventoryHistoryPage (own route)", () => {
   });
 
   it("renders inside the authed layout (global rail present)", async () => {
-    setStoredAuth("solace123");
+    setSessionState("in");
     stubFetch();
     renderAt("/inventory/history?item=1");
 

@@ -183,9 +183,8 @@ export const routes: RouteObject[] = [
 
 /** Logged-out visits bounce to /login; post-login always lands /dashboard. */
 function RequireAuth() {
-  const { loggedIn } = useAuth();
-  if (!loggedIn) {
-    return <Navigate to="/login" replace />;
-  }
+  const { loggedIn, ready } = useAuth();
+  if (!ready) return null;
+  if (!loggedIn) return <Navigate to="/login" replace />;
   return <Outlet />;
 }

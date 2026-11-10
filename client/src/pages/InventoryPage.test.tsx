@@ -4,14 +4,13 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import InventoryPage from "./InventoryPage";
 import { adjustmentDelta, isLowStock } from "../api/stock";
-import { clearStoredAuth, setStoredAuth } from "../lib/auth";
+import { setSessionState } from "../lib/auth";
 import type { StockItem, StockMovement } from "../api/stock";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  clearStoredAuth();
-  localStorage.clear();
+  setSessionState("unknown");
 });
 
 const items: StockItem[] = [
@@ -356,9 +355,9 @@ describe("InventoryPage with mocked data", () => {
 });
 
 describe("InventoryPage add-item dialog (review fix wave)", () => {
-  it("POSTs name/unit/qty/threshold with the auth header", async () => {
+  it("POSTs name/unit/qty/threshold without an auth header", async () => {
     const created: Array<{ url: string; body: unknown; headers: unknown }> = [];
-    setStoredAuth("solace123");
+    setSessionState("in");
     globalThis.fetch = vi.fn(async (url: unknown, init?: RequestInit) => {
       const u = String(url);
       if (u === "/api/stock_items" && (!init || init.method === undefined)) {
@@ -411,9 +410,9 @@ describe("InventoryPage add-item dialog (review fix wave)", () => {
       low_threshold: 50,
       price_cents: 1500,
     });
-    expect(new Headers(created[0].headers as HeadersInit).get("x-solace-auth")).toBe(
-      "solace123",
-    );
+    const sentHeaders = new Headers(created[0].headers as HeadersInit);
+    expect(sentHeaders.get("content-type")).toBe("application/json");
+    expect([...sentHeaders.keys()]).toEqual(["content-type"]);
   });
 
   it("opens from the empty list (fresh DB)", async () => {

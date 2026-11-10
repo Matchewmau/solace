@@ -6,14 +6,13 @@ import App from "./App";
 import { brand } from "./brand";
 import { AuthProvider } from "./components/AuthProvider";
 import { routes } from "./routes";
-import { clearStoredAuth, setStoredAuth } from "./lib/auth";
+import { setSessionState } from "./lib/auth";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  clearStoredAuth();
-  localStorage.clear();
+  setSessionState("unknown");
 });
 
 function renderAt(path: string) {
@@ -41,6 +40,7 @@ describe("Solace shell", () => {
   });
 
   it("redirects logged-out visits to the login page", () => {
+    setSessionState("out");
     render(<App />);
     expect(
       screen.getByRole("heading", { name: "Login" }).textContent,
@@ -48,7 +48,7 @@ describe("Solace shell", () => {
   });
 
   it("renders the branded shell page with logout when logged in", () => {
-    setStoredAuth("solace123");
+    setSessionState("in");
     render(<App />);
     expect(
       screen.getByRole("heading", { name: "Dashboard" }).textContent,
@@ -59,7 +59,7 @@ describe("Solace shell", () => {
   });
 
   it("showcase renders inside the authed layout (global rail present)", async () => {
-    setStoredAuth("solace123");
+    setSessionState("in");
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     renderAt("/showcase");
     expect(
@@ -70,7 +70,7 @@ describe("Solace shell", () => {
   });
 
   it("inventory renders inside the authed layout (global rail present)", async () => {
-    setStoredAuth("solace123");
+    setSessionState("in");
     globalThis.fetch = vi.fn(async () => ({
       ok: true,
       status: 200,

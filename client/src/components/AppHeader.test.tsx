@@ -10,9 +10,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./AuthProvider";
 import { AuthedLayout } from "./AppHeader";
-import { clearStoredAuth, getStoredAuth, setStoredAuth } from "../lib/auth";
+import { getSessionState, setSessionState } from "../lib/auth";
 
 beforeEach(() => {
+  setSessionState("in");
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: unknown) => {
@@ -26,6 +27,13 @@ beforeEach(() => {
           }),
         } as Response;
       }
+      if (String(url) === "/api/auth/logout") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true }),
+        } as Response;
+      }
       throw new Error(`unexpected fetch ${String(url)}`);
     }),
   );
@@ -34,8 +42,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  clearStoredAuth();
-  localStorage.clear();
+  setSessionState("unknown");
 });
 
 function renderAt(path: string) {
@@ -217,12 +224,11 @@ describe("SideNav shell", () => {
     expect(screen.queryByRole("link", { name: "POS" })).toBeNull();
   });
 
-  it("logout in the rail clears the session and lands on login", () => {
-    setStoredAuth("solace123");
+  it("logout in the rail clears the session and lands on login", async () => {
     renderAt("/pos");
     fireEvent.click(rail().getByRole("button", { name: "Log out" }));
-    expect(screen.getByText("Login")).toBeDefined();
-    expect(getStoredAuth()).toBeNull();
+    expect(await screen.findByText("Login")).toBeDefined();
+    expect(getSessionState()).toBe("out");
   });
 });
 
@@ -319,13 +325,12 @@ describe("BottomNav", () => {
     expect(guide.className).toContain("text-accent");
   });
 
-  it("logs out from the More sheet and lands on login", () => {
-    setStoredAuth("solace123");
+  it("logs out from the More sheet and lands on login", async () => {
     renderAt("/pos");
     fireEvent.click(phoneNav().getByRole("button", { name: "More" }));
     const sheet = screen.getByRole("dialog", { name: "More pages" });
     fireEvent.click(within(sheet).getByRole("button", { name: "Log out" }));
-    expect(screen.getByText("Login")).toBeDefined();
-    expect(getStoredAuth()).toBeNull();
+    expect(await screen.findByText("Login")).toBeDefined();
+    expect(getSessionState()).toBe("out");
   });
 });

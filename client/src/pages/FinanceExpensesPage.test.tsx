@@ -9,14 +9,13 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import FinanceExpensesPage from "./FinanceExpensesPage";
-import { clearStoredAuth, setStoredAuth } from "../lib/auth";
+import { setSessionState } from "../lib/auth";
 import type { Expense } from "../api/finance";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  clearStoredAuth();
-  localStorage.clear();
+  setSessionState("unknown");
 });
 
 const expenses: Expense[] = [
@@ -46,7 +45,7 @@ function stubFetch() {
   posted.length = 0;
   edited.length = 0;
   deleted.length = 0;
-  setStoredAuth("solace123");
+  setSessionState("in");
   globalThis.fetch = vi.fn(async (url: unknown, init?: RequestInit) => {
     const u = String(url);
     if (u === "/api/expenses" && (!init || init.method === undefined)) {

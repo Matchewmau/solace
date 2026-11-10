@@ -2,14 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import SaleDetailDialog from "./SaleDetailDialog";
-import { clearStoredAuth, setStoredAuth } from "../lib/auth";
+import { setSessionState } from "../lib/auth";
 import type { Sale } from "../api/sales";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  clearStoredAuth();
-  localStorage.clear();
+  setSessionState("unknown");
 });
 
 function ok(data: unknown, status = 200): Response {
@@ -52,7 +51,7 @@ function renderDialog(saleId: number | null = 42, onClose = vi.fn()) {
 
 describe("SaleDetailDialog", () => {
   it("shows each line's name, variant, qty, and total plus payment and status", async () => {
-    setStoredAuth("solace123");
+    setSessionState("in");
     globalThis.fetch = vi.fn(async (url: unknown) => {
       expect(String(url)).toBe("/api/sales/42");
       return ok(sale);
@@ -82,7 +81,7 @@ describe("SaleDetailDialog", () => {
   });
 
   it("does not fetch when closed and shows a retryable error", async () => {
-    setStoredAuth("solace123");
+    setSessionState("in");
     const fetchSpy = vi.fn(async () => ok({ error: "sale not found" }, 404));
     globalThis.fetch = fetchSpy as typeof fetch;
 

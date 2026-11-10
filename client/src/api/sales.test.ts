@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearStoredAuth, setStoredAuth } from "../lib/auth";
+import { setSessionState } from "../lib/auth";
 import { patchSalePaid, type Sale } from "./sales";
 
 function saleResponse(): Sale {
@@ -44,14 +44,13 @@ function lastBody(): string {
 
 describe("patchSalePaid", () => {
   beforeEach(() => {
-    setStoredAuth("solace123");
+    setSessionState("in");
     installFetch();
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
-    clearStoredAuth();
-    localStorage.clear();
+    setSessionState("unknown");
   });
 
   it("sends received_cents when a received amount is provided", async () => {

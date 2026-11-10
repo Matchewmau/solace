@@ -10,14 +10,13 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import FinancePayablesPage from "./FinancePayablesPage";
 import { utcToday } from "../api/finance";
-import { clearStoredAuth, setStoredAuth } from "../lib/auth";
+import { setSessionState } from "../lib/auth";
 import type { Payable } from "../api/finance";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  clearStoredAuth();
-  localStorage.clear();
+  setSessionState("unknown");
 });
 
 /** UTC date `days` away from today, matching the server's overdue ruling. */
@@ -69,7 +68,7 @@ function stubFetch() {
   edited.length = 0;
   deleted.length = 0;
   created.length = 0;
-  setStoredAuth("solace123");
+  setSessionState("in");
   globalThis.fetch = vi.fn(async (url: unknown, init?: RequestInit) => {
     const u = String(url);
     if (u === "/api/payables" && (!init || init.method === undefined)) {

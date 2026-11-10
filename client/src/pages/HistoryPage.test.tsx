@@ -4,14 +4,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { AuthProvider } from "../components/AuthProvider";
 import { routes } from "../routes";
-import { clearStoredAuth, setStoredAuth } from "../lib/auth";
+import { setSessionState } from "../lib/auth";
 import type { Sale, SaleRow } from "../api/sales";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  clearStoredAuth();
-  localStorage.clear();
+  setSessionState("unknown");
 });
 
 function ok(data: unknown, status = 200): Response {
@@ -37,7 +36,7 @@ function renderHistory(rows: SaleRow[], detail?: Sale) {
     if (u.startsWith("/api/sales?")) return ok(rows);
     throw new Error(`unexpected fetch ${u}`);
   }) as typeof fetch;
-  setStoredAuth("solace123");
+  setSessionState("in");
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -151,7 +150,7 @@ describe("HistoryPage table", () => {
   });
 
   it("logged-out visits bounce to /login", async () => {
-    clearStoredAuth();
+    setSessionState("unknown");
     globalThis.fetch = vi.fn(async () => ok([])) as typeof fetch;
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },

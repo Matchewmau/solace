@@ -72,8 +72,8 @@ export function SideNav() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
 
-  function onLogout() {
-    logout();
+  async function onLogout() {
+    await logout();
     navigate("/login", { replace: true });
   }
 
@@ -111,7 +111,7 @@ export function SideNav() {
       </div>
       <button
         type="button"
-        onClick={onLogout}
+        onClick={() => void onLogout()}
         className="press focus-paper mt-auto flex min-h-11 w-full shrink-0 flex-row items-center gap-3 rounded-box px-3 py-2.5 text-[15px] font-semibold text-paper/60 hover:bg-paper/10 hover:text-paper"
       >
         <LogoutIcon className="h-5 w-5 shrink-0" />
@@ -141,9 +141,9 @@ export function BottomNav() {
   const [moreOpen, setMoreOpen] = useState(false);
   const moreActive = moreTabs.some(({ to }) => isTabActive(pathname, to));
 
-  function onLogout() {
+  async function onLogout() {
     setMoreOpen(false);
-    logout();
+    await logout();
     navigate("/login", { replace: true });
   }
 
@@ -207,7 +207,7 @@ export function BottomNav() {
           })}
           <button
             type="button"
-            onClick={onLogout}
+            onClick={() => void onLogout()}
             className="press flex min-h-11 items-center gap-3 rounded-box px-3 text-left text-sm font-semibold text-muted hover:bg-ink/[0.04] focus-visible:bg-ink/[0.04]"
           >
             <LogoutIcon className="h-5 w-5" />

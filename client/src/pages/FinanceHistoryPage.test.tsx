@@ -4,14 +4,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { AuthProvider } from "../components/AuthProvider";
 import { routes } from "../routes";
-import { clearStoredAuth, setStoredAuth } from "../lib/auth";
+import { setSessionState } from "../lib/auth";
 import type { Loan, LoanPayment } from "../api/finance";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  clearStoredAuth();
-  localStorage.clear();
+  setSessionState("unknown");
 });
 
 const loans: Loan[] = [
@@ -80,7 +79,7 @@ function renderAt(path: string) {
 
 describe("FinanceHistoryPage (own route)", () => {
   it("GET /finance/history?loan=1 renders a table of loan payments (amount, paid date)", async () => {
-    setStoredAuth("solace123");
+    setSessionState("in");
     stubFetch();
     renderAt("/finance/history?loan=1");
 
@@ -115,7 +114,7 @@ describe("FinanceHistoryPage (own route)", () => {
   });
 
   it("unknown loan id shows an error, not a table", async () => {
-    setStoredAuth("solace123");
+    setSessionState("in");
     stubFetch();
     renderAt("/finance/history?loan=999");
 
@@ -124,7 +123,7 @@ describe("FinanceHistoryPage (own route)", () => {
   });
 
   it("missing ?loan= shows an error, not a table", async () => {
-    setStoredAuth("solace123");
+    setSessionState("in");
     stubFetch();
     renderAt("/finance/history");
 
@@ -133,7 +132,7 @@ describe("FinanceHistoryPage (own route)", () => {
   });
 
   it("finance history link navigates to that route (Pay stays inline, no back link)", async () => {
-    setStoredAuth("solace123");
+    setSessionState("in");
     stubFetch();
     // The loan row (and its History link) lives on the /finance/loans drill-in
     // now that FinancePage is the money dashboard.
@@ -157,7 +156,7 @@ describe("FinanceHistoryPage (own route)", () => {
   });
 
   it("renders inside the authed layout (global rail present)", async () => {
-    setStoredAuth("solace123");
+    setSessionState("in");
     stubFetch();
     renderAt("/finance/history?loan=1");
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearStoredAuth, setStoredAuth } from "../lib/auth";
+import { setSessionState } from "../lib/auth";
 import { deleteBill, patchBill, patchLoan } from "./finance";
 
 type Captured = { url: string; method: string; body: string | null };
@@ -26,14 +26,13 @@ function installFetch() {
 }
 
 beforeEach(() => {
-  setStoredAuth("solace123");
+  setSessionState("in");
   installFetch();
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  clearStoredAuth();
-  localStorage.clear();
+  setSessionState("unknown");
 });
 
 describe("finance edit/delete helpers", () => {

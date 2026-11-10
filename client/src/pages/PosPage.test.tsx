@@ -6,6 +6,7 @@ import PosPage from "./PosPage";
 import { AuthedLayout } from "../components/AppHeader";
 import { AuthProvider } from "../components/AuthProvider";
 import { useOrders } from "../store/orders";
+import { setSessionState } from "../lib/auth";
 import type { Category, MenuItem } from "../api/menu";
 
 const categories: Category[] = [
@@ -112,11 +113,13 @@ function selected(name: string): string | null {
 
 beforeEach(() => {
   resetOrders();
+  setSessionState("in");
 });
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  setSessionState("unknown");
 });
 
 describe("POS checkout flow", () => {

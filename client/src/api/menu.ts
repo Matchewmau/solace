@@ -1,8 +1,8 @@
 /**
  * Same-origin menu API fetchers for the LAN tablet build.
  * Relative URLs only — no CDN, no runtime fetches outside /api.
- * Sends the login credential (x-solace-auth header); a 401 clears the
- * session so the route guard lands on /login.
+ * Sends the session cookie; a 401 clears the session so the route guard
+ * lands on /login.
  */
 import { authFetch } from "../lib/auth";
 

@@ -9,7 +9,7 @@ import { Box, Button } from "../components/ui";
  * straight to /dashboard via the guard below.
  */
 export default function LoginPage() {
-  const { loggedIn, login } = useAuth();
+  const { loggedIn, ready, login } = useAuth();
   const navigate = useNavigate();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -17,6 +17,7 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
+  if (!ready) return null;
   if (loggedIn) {
     return <Navigate to="/dashboard" replace />;
   }
@@ -98,8 +99,7 @@ export default function LoginPage() {
           ) : null}
         </form>
         <p className="text-sm text-muted">
-          Open orders live in this browser — use one address (the LAN IP)
-          consistently.
+          Open orders live in this browser — use the same address every shift.
         </p>
       </Box>
     </main>

@@ -9,41 +9,51 @@ import {
 } from "react";
 import {
   AUTH_UNAUTHORIZED_EVENT,
-  clearStoredAuth,
-  getStoredAuth,
+  getSessionState,
   loginRequest,
-  setStoredAuth,
+  logoutRequest,
+  sessionRequest,
+  setSessionState,
+  type SessionState,
 } from "../lib/auth";
 
 interface AuthContextValue {
   loggedIn: boolean;
+  ready: boolean;
   login: (
     username: string,
     password: string,
   ) => Promise<{ ok: boolean; error?: string }>;
-  logout: () => void;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue>({
   loggedIn: false,
+  ready: false,
   login: async () => ({ ok: false, error: "Unavailable." }),
-  logout: () => {},
+  logout: async () => {},
 });
 
-/**
- * In-memory session (+ localStorage mirror) for the shared login.
- * Any /api 401 clears the stored credential and fires the unauthorized
- * event, which drops the context back to logged-out so the route guard
- * redirects to /login.
- */
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [credential, setCredential] = useState<string | null>(() =>
-    getStoredAuth(),
-  );
+  const [state, setState] = useState<SessionState>(() => getSessionState());
+
+  useEffect(() => {
+    if (state !== "unknown") return;
+    let cancelled = false;
+    void sessionRequest().then((ok) => {
+      if (cancelled) return;
+      const next: SessionState = ok ? "in" : "out";
+      setSessionState(next);
+      setState(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [state]);
 
   useEffect(() => {
     function onUnauthorized() {
-      setCredential(null);
+      setState("out");
     }
     window.addEventListener(AUTH_UNAUTHORIZED_EVENT, onUnauthorized);
     return () => {
@@ -54,20 +64,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (username: string, password: string) => {
     const result = await loginRequest(username, password);
     if (result.ok) {
-      setStoredAuth(password);
-      setCredential(password);
+      setSessionState("in");
+      setState("in");
     }
     return result;
   }, []);
 
-  const logout = useCallback(() => {
-    clearStoredAuth();
-    setCredential(null);
+  const logout = useCallback(async () => {
+    await logoutRequest();
+    setSessionState("out");
+    setState("out");
   }, []);
 
   const value = useMemo(
-    () => ({ loggedIn: credential !== null, login, logout }),
-    [credential, login, logout],
+    () => ({ loggedIn: state === "in", ready: state !== "unknown", login, logout }),
+    [state, login, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

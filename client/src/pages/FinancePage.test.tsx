@@ -9,15 +9,14 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import FinancePage from "./FinancePage";
-import { clearStoredAuth } from "../lib/auth";
+import { setSessionState } from "../lib/auth";
 import type { Dashboard } from "../api/dashboard";
 import type { Expense } from "../api/finance";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  clearStoredAuth();
-  localStorage.clear();
+  setSessionState("unknown");
 });
 
 /**

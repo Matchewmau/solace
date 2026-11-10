@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { AuthProvider } from "../components/AuthProvider";
 import { routes } from "../routes";
-import { clearStoredAuth, setStoredAuth } from "../lib/auth";
+import { setSessionState } from "../lib/auth";
 import { useOrders } from "../store/orders";
 import type { Sale, SaleRow } from "../api/sales";
 
@@ -81,14 +81,13 @@ function resetOrders() {
 
 beforeEach(() => {
   resetOrders();
-  setStoredAuth("solace123");
+  setSessionState("in");
 });
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  clearStoredAuth();
-  localStorage.clear();
+  setSessionState("unknown");
 });
 
 describe("TodayPage", () => {
@@ -472,7 +471,7 @@ describe("TodayPage", () => {
   });
 
   it("logged-out visits bounce to /login", async () => {
-    clearStoredAuth();
+    setSessionState("unknown");
     globalThis.fetch = vi.fn(async () => ok([])) as typeof fetch;
     renderAt("/today");
     await screen.findByRole("heading", { name: "Login" });

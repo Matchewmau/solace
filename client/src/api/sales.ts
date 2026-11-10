@@ -3,8 +3,8 @@
  * Payload is exactly {payment, items, paid} — paid rides along as 0|1
  * (open item #2: method + total only; paid tracks settlement, not method).
  * Relative URLs only — no CDN, no runtime fetches outside /api.
- * Every call sends the login credential (x-solace-auth header) and a 401
- * clears the session so the route guard lands on /login.
+ * Every call sends the session cookie and a 401 clears the session so the
+ * route guard lands on /login.
  */
 import { authFetch } from "../lib/auth";
 
