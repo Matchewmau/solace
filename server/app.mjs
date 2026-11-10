@@ -4,7 +4,10 @@ import express from "express";
 import { verifySessionToken } from "./auth/session.mjs";
 import { sendError } from "./http.mjs";
 import { registerAuthRoutes } from "./routes/auth.mjs";
+import { registerBillsRoutes } from "./routes/bills.mjs";
+import { registerExpensesRoutes } from "./routes/expenses.mjs";
 import { registerMenuRoutes } from "./routes/menu.mjs";
+import { registerPayablesRoutes } from "./routes/payables.mjs";
 import { registerRecipesRoutes } from "./routes/recipes.mjs";
 import { registerSalesRoutes } from "./routes/sales.mjs";
 import { registerStockRoutes } from "./routes/stock.mjs";
@@ -38,6 +41,9 @@ export function createApp({ db, config }) {
   registerSalesRoutes(app, { db });
   registerRecipesRoutes(app, { db });
   registerStockRoutes(app, { db });
+  registerBillsRoutes(app, { db });
+  registerExpensesRoutes(app, { db });
+  registerPayablesRoutes(app, { db });
 
   app.use("/api", (req, res) => sendError(res, 404, "not found"));
 
