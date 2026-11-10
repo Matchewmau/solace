@@ -5,10 +5,13 @@ import { verifySessionToken } from "./auth/session.mjs";
 import { sendError } from "./http.mjs";
 import { registerAuthRoutes } from "./routes/auth.mjs";
 import { registerBillsRoutes } from "./routes/bills.mjs";
+import { registerDueAlertsRoutes } from "./routes/due-alerts.mjs";
 import { registerExpensesRoutes } from "./routes/expenses.mjs";
+import { registerLoansRoutes } from "./routes/loans.mjs";
 import { registerMenuRoutes } from "./routes/menu.mjs";
 import { registerPayablesRoutes } from "./routes/payables.mjs";
 import { registerRecipesRoutes } from "./routes/recipes.mjs";
+import { registerSalariesRoutes } from "./routes/salaries.mjs";
 import { registerSalesRoutes } from "./routes/sales.mjs";
 import { registerStockRoutes } from "./routes/stock.mjs";
 
@@ -44,6 +47,9 @@ export function createApp({ db, config }) {
   registerBillsRoutes(app, { db });
   registerExpensesRoutes(app, { db });
   registerPayablesRoutes(app, { db });
+  registerLoansRoutes(app, { db });
+  registerSalariesRoutes(app, { db });
+  registerDueAlertsRoutes(app, { db });
 
   app.use("/api", (req, res) => sendError(res, 404, "not found"));
 
