@@ -7,6 +7,7 @@ import { registerAuthRoutes } from "./routes/auth.mjs";
 import { registerMenuRoutes } from "./routes/menu.mjs";
 import { registerRecipesRoutes } from "./routes/recipes.mjs";
 import { registerSalesRoutes } from "./routes/sales.mjs";
+import { registerStockRoutes } from "./routes/stock.mjs";
 
 export function createApp({ db, config }) {
   const app = express();
@@ -36,6 +37,7 @@ export function createApp({ db, config }) {
   registerMenuRoutes(app, { db });
   registerSalesRoutes(app, { db });
   registerRecipesRoutes(app, { db });
+  registerStockRoutes(app, { db });
 
   app.use("/api", (req, res) => sendError(res, 404, "not found"));
 
