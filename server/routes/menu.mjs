@@ -1,5 +1,6 @@
 import { isConstraintViolation } from "../db/sql.mjs";
 import { isInt, parseId, sendError } from "../http.mjs";
+import { parseVariants } from "../variants.mjs";
 
 export function registerMenuRoutes(app, { db }) {
   // --- categories ---
@@ -97,15 +98,6 @@ export function registerMenuRoutes(app, { db }) {
   // --- menu_items ---
   const MENU_COLS =
     "id, category_id, name, price_cents, cost_cents, active, variants";
-
-  function parseVariants(raw) {
-    try {
-      const parsed = JSON.parse(raw ?? "[]");
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  }
 
   function withVariants(row) {
     if (!row) return row;

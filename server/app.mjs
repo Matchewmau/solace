@@ -5,6 +5,7 @@ import { verifySessionToken } from "./auth/session.mjs";
 import { sendError } from "./http.mjs";
 import { registerAuthRoutes } from "./routes/auth.mjs";
 import { registerMenuRoutes } from "./routes/menu.mjs";
+import { registerSalesRoutes } from "./routes/sales.mjs";
 
 export function createApp({ db, config }) {
   const app = express();
@@ -32,6 +33,7 @@ export function createApp({ db, config }) {
   // Domain route registrations are inserted HERE by Tasks 7-14, before the
   // 404 handler. Never append them after app.use("/api", 404).
   registerMenuRoutes(app, { db });
+  registerSalesRoutes(app, { db });
 
   app.use("/api", (req, res) => sendError(res, 404, "not found"));
 
