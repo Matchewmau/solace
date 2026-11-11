@@ -59,8 +59,8 @@ Output goes to `client/dist`.
 - Build command: `npm run build`
 - Output directory: `client/dist`
 - Function: `api/[...path].mjs` (all `/api/*` requests)
-- Region: `sin1` in `vercel.json`. Change it to the Vercel region nearest the
-  Supabase database if the project is not in Singapore.
+- Region: `bom1` in `vercel.json`, matching the Supabase project in Mumbai
+  (`ap-south-1`). Change it to the nearest Vercel region if Supabase moves.
 - Environment variables (Production scope):
   - `DATABASE_URL` — Supabase transaction pooler URL
   - `SOLACE_USER` — login username
