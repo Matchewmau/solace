@@ -49,8 +49,10 @@ Output goes to `client/dist`.
    `DATABASE_URL`. The API connects as the database owner, so RLS is bypassed
    for server requests; there are no anon policies and the anon key is not used
    by the server.
-4. Keep TLS certificate verification on for remote hosts. Only `localhost` /
-   `127.0.0.1` connections disable TLS.
+4. TLS verification stays on for remote hosts. Supabase hosts use the bundled
+   `server/db/supabase-ca.mjs` (Supabase Root 2021 CA, public certificate);
+   other hosts use the system CA store. Only `localhost` / `127.0.0.1`
+   connections disable TLS.
 
 ## Vercel
 

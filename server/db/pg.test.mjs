@@ -1,13 +1,24 @@
+import { X509Certificate } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { sslFor } from "./pg.mjs";
 
 describe("sslFor", () => {
-  it("verifies certificates for remote Postgres hosts", () => {
-    expect(
-      sslFor(
-        "postgresql://postgres.project:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres",
-      ),
-    ).toEqual({ rejectUnauthorized: true });
+  it("trusts the bundled Supabase CA for Supabase hosts", () => {
+    const ssl = sslFor(
+      "postgresql://postgres.project:secret@aws-0-ap-south-1.pooler.supabase.com:6543/postgres",
+    );
+    expect(ssl.rejectUnauthorized).toBe(true);
+    expect(ssl.ca).toMatch(/-----BEGIN CERTIFICATE-----/);
+    expect(ssl.ca).toMatch(/-----END CERTIFICATE-----/);
+    expect(new X509Certificate(ssl.ca).subject).toContain(
+      "Supabase Root 2021 CA",
+    );
+  });
+
+  it("verifies other remote Postgres hosts with the system CA store", () => {
+    expect(sslFor("postgresql://user:pass@db.example.com:5432/solace")).toEqual({
+      rejectUnauthorized: true,
+    });
   });
 
   it("disables TLS only for localhost", () => {
