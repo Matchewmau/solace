@@ -9,7 +9,8 @@ never connects to Supabase directly.
 
 ## Local development
 
-Requires Node 20.
+Vercel builds and runs Node 24.x (declared in the root `package.json`). Local
+development and the migration tools also work on the laptop's Node 20.
 
 ```powershell
 Copy-Item .env.example .env.local
