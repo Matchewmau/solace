@@ -60,6 +60,8 @@ Output goes to `client/dist`.
 - Production branch: `deploy`
 - Framework: Vite
 - Build command: `npm run build`
+- Install command: `npm install --include=dev` because `NODE_ENV=production`
+  makes npm skip devDependencies that the build needs
 - Output directory: `client/dist`
 - Function: `api/[...path].mjs` (all `/api/*` requests). `vercel.json` rewrites
   `/api/:path*` to this file explicitly because a plain Vercel Functions

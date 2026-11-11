@@ -6,6 +6,10 @@ const config = JSON.parse(
 );
 
 describe("vercel routing config", () => {
+  it("installs dev dependencies even when NODE_ENV is production", () => {
+    expect(config.installCommand).toBe("npm install --include=dev");
+  });
+
   it("routes every /api path to the catch-all function before the SPA fallback", () => {
     const rewrites = config.rewrites ?? [];
     expect(rewrites[0]).toEqual({
