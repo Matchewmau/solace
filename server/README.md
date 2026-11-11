@@ -61,7 +61,9 @@ Output goes to `client/dist`.
 - Framework: Vite
 - Build command: `npm run build`
 - Output directory: `client/dist`
-- Function: `api/[...path].mjs` (all `/api/*` requests)
+- Function: `api/[...path].mjs` (all `/api/*` requests). `vercel.json` rewrites
+  `/api/:path*` to this file explicitly because a plain Vercel Functions
+  catch-all only matches one path segment.
 - Region: `bom1` in `vercel.json`, matching the Supabase project in Mumbai
   (`ap-south-1`). Change it to the nearest Vercel region if Supabase moves.
 - Environment variables (Production scope):
@@ -72,7 +74,8 @@ Output goes to `client/dist`.
   - `NODE_ENV=production`
 
 Vercel Hobby functions have a 10-second `maxDuration`; the config sets that
-limit. The SPA rewrite excludes `/api/*` so API requests reach the function.
+limit. The API rewrite runs first, then the SPA rewrite excludes `/api/*` so
+API requests reach the function.
 
 ## Snapshots and backups
 
