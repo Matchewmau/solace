@@ -13,3 +13,4 @@ docs/superpowers/plans/
 .pglite/
 solace-export-*.json
 solace-backup-*.json
+.vercel
