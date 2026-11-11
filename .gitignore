@@ -10,3 +10,6 @@ docs/superpowers/plans/
 .env
 .env.local
 .env.*.local
+.pglite/
+solace-export-*.json
+solace-backup-*.json
