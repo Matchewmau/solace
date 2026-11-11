@@ -1,0 +1,7 @@
+.env*
+.pglite
+docs
+server/data
+*.db
+solace-export-*.json
+solace-backup-*.json
