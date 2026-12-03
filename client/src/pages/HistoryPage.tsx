@@ -9,7 +9,14 @@ import { useBusinessDay } from "../lib/dates";
 import { formatPeso } from "../lib/formatPeso";
 import SaleDetailDialog from "../components/SaleDetailDialog";
 import SalesTable, { sortSaleRows, type SalesSortKey } from "../components/SalesTable";
-import { Button, EmptyState, PageFrame, StatChip } from "../components/ui";
+import {
+  Box,
+  Button,
+  EmptyState,
+  PageFrame,
+  PageHeader,
+  StatChip,
+} from "../components/ui";
 
 /** Rows per page in the history pager. */
 const PAGE_SIZE = 20;
@@ -95,7 +102,7 @@ export default function HistoryPage() {
         {historyQuery.isFetchingNextPage ? "Loading older sales…" : "Load older sales"}
       </Button>
       {historyQuery.isFetchNextPageError ? (
-        <p role="alert" className="text-sm">
+        <p role="alert" className="text-sm text-danger">
           Could not load older sales.
         </p>
       ) : null}
@@ -194,20 +201,17 @@ export default function HistoryPage() {
   return (
     <main className="min-h-screen bg-paper text-ink">
       <PageFrame>
-        <header className="flex flex-col gap-3">
-          <p className="label text-xs text-muted">Cafe</p>
-          <h1 className="page-title">History</h1>
-          <p className="text-sm text-muted">
-            Past sales ledger — read-only, sortable, never alterable.
-          </p>
-        </header>
+        <PageHeader
+          title="History"
+          description="Past sales before today. Read-only: open a sale to see its receipt."
+        />
         {historyQuery.isLoading ? (
-          <p className="text-muted" aria-busy="true">
+          <p className="text-sm text-muted" aria-busy="true">
             Loading past sales…
           </p>
         ) : historyQuery.isError && historyQuery.data === undefined ? (
-          <div className="flex flex-col items-start gap-4">
-            <p role="alert" className="text-lg">
+          <div className="flex flex-col items-start gap-3">
+            <p role="alert" className="text-base text-danger">
               Could not load past sales.
             </p>
             <Button
@@ -216,79 +220,88 @@ export default function HistoryPage() {
                 void historyQuery.refetch();
               }}
             >
-              Retry
+              Try again
             </Button>
           </div>
         ) : rows.length === 0 ? (
-          <EmptyState message="No past sales yet — settled days will appear here." />
+          <EmptyState message="No past sales yet. Settled days will appear here." />
         ) : (
-          <div className="flex flex-col gap-6">
-            <div
-              role="group"
-              aria-label="Filter past sales"
-              className="flex flex-wrap items-end gap-3"
-            >
-              <label className="flex flex-col gap-1 text-xs text-muted">
-                From
-                <input
-                  type="date"
-                  aria-label="From date"
-                  value={from}
-                  onChange={(event) => changeFrom(event.target.value)}
-                  className="field"
-                />
-              </label>
-              <label className="flex flex-col gap-1 text-xs text-muted">
-                To
-                <input
-                  type="date"
-                  aria-label="To date"
-                  value={to}
-                  onChange={(event) => changeTo(event.target.value)}
-                  className="field"
-                />
-              </label>
-              <Button onClick={clearFilters}>Clear</Button>
-            </div>
+          <div className="flex flex-col gap-4 sm:gap-6">
+            <Box>
+              <div className="flex flex-col gap-4">
+                <div
+                  role="group"
+                  aria-label="Filter past sales"
+                  className="grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap"
+                >
+                  <label className="label flex min-w-0 flex-col gap-1.5 text-sm text-muted">
+                    From
+                    <input
+                      type="date"
+                      aria-label="From date"
+                      value={from}
+                      onChange={(event) => changeFrom(event.target.value)}
+                      className="field w-full min-w-0 sm:w-44"
+                    />
+                  </label>
+                  <label className="label flex min-w-0 flex-col gap-1.5 text-sm text-muted">
+                    To
+                    <input
+                      type="date"
+                      aria-label="To date"
+                      value={to}
+                      onChange={(event) => changeTo(event.target.value)}
+                      className="field w-full min-w-0 sm:w-44"
+                    />
+                  </label>
+                  <Button
+                    onClick={clearFilters}
+                    className="col-span-2 sm:col-span-1"
+                  >
+                    Clear dates
+                  </Button>
+                </div>
+                {filtered.length > 0 ? (
+                  <div
+                    role="group"
+                    aria-label="Payment method"
+                    className="grid grid-cols-3 gap-0.5 rounded-box bg-ink/[0.05] p-0.5 sm:inline-grid sm:w-fit"
+                  >
+                    {PAYMENT_OPTIONS.map((option) => {
+                      const active = payment === option.value;
+                      const counts = optionCounts[option.value];
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => changePayment(option.value)}
+                          className={`press flex min-h-11 min-w-0 flex-col items-center justify-center rounded-[8px] px-2 py-1.5 text-center sm:px-4 ${
+                            active
+                              ? "bg-surface text-ink shadow-soft"
+                              : "text-muted hover:text-ink"
+                          }`}
+                        >
+                          <span className="text-sm font-semibold">
+                            {option.label}
+                          </span>{" "}
+                          <span className="text-xs">
+                            {`${counts.count} ${
+                              counts.count === 1 ? "sale" : "sales"
+                            } · ${formatPeso(counts.total)}`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            </Box>
             {filtered.length === 0 ? (
               <EmptyState message="No sales in this date range. Clear the dates to see the full ledger." />
             ) : (
               <>
-                <div
-                  role="group"
-                  aria-label="Payment method"
-                  className="flex flex-wrap gap-2"
-                >
-                  {PAYMENT_OPTIONS.map((option) => {
-                    const active = payment === option.value;
-                    const counts = optionCounts[option.value];
-                    return (
-                      <button
-                        key={option.value}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => changePayment(option.value)}
-                        className={`press min-h-11 border px-3 text-sm font-semibold ${
-                          active
-                            ? "border-ink bg-ink text-paper"
-                            : "border-ink/30 hover:border-ink/60 hover:bg-ink/[0.04]"
-                        }`}
-                      >
-                        <span className="font-semibold">{option.label}</span>
-                        {` · ${counts.count} ${
-                          counts.count === 1 ? "sale" : "sales"
-                        } · ${formatPeso(counts.total)}`}
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="text-sm text-muted">
-                  Newest first. Sort any column from its header.
-                  {filtered.some((row) => row.voided === 1)
-                    ? " Voided sales are listed but not counted."
-                    : ""}
-                </p>
-                <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                <div className="grid grid-cols-2 gap-2 sm:gap-3 md:grid-cols-4">
                   <StatChip
                     label="Sales"
                     value={`${paymentLive.length} ${
@@ -300,7 +313,7 @@ export default function HistoryPage() {
                     value={formatPeso(revenueCents)}
                   />
                   <StatChip
-                    label="Paid / Unpaid"
+                    label="Paid / unpaid"
                     value={`${paidCount} / ${unpaidCount}`}
                   />
                   <StatChip
@@ -308,19 +321,27 @@ export default function HistoryPage() {
                     value={formatPeso(averageCents)}
                   />
                 </div>
-                <SalesTable
-                  rows={visible}
-                  label="Past sales"
-                  onRowClick={(row) => setSelectedSaleId(row.id)}
-                  sortKey={sortKey}
-                  sortDir={sortDir}
-                  onSort={handleSort}
-                  emptyMessage={
-                    payment === "all"
-                      ? "No sales in this date range."
-                      : `No ${payment} sales in this date range.`
-                  }
-                />
+                <div className="flex flex-col gap-2">
+                  <p className="text-sm text-muted">
+                    Newest first. Sort by any column header.
+                    {filtered.some((row) => row.voided === 1)
+                      ? " Voided sales are listed but not counted."
+                      : ""}
+                  </p>
+                  <SalesTable
+                    rows={visible}
+                    label="Past sales"
+                    onRowClick={(row) => setSelectedSaleId(row.id)}
+                    sortKey={sortKey}
+                    sortDir={sortDir}
+                    onSort={handleSort}
+                    emptyMessage={
+                      payment === "all"
+                        ? "No sales in this date range."
+                        : `No ${payment} sales in this date range.`
+                    }
+                  />
+                </div>
                 <footer className="flex flex-wrap items-center justify-between gap-3">
                   <p className="text-sm text-muted">
                     {paymentRows.length === 0

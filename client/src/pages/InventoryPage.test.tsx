@@ -84,12 +84,26 @@ function row(name: string): HTMLElement {
   return screen.getByText(name).closest("tr") as HTMLElement;
 }
 
+/** Opens a row's "More" menu (Count / History / Edit / Delete live there). */
+function openMore(name: string): HTMLElement {
+  fireEvent.click(
+    screen.getByRole("button", { name: `More actions for ${name}` }),
+  );
+  return screen.getByRole("menu", { name: `More actions for ${name}` });
+}
+
 /** Clicks one explicit row movement action and returns the opened dialog. */
 function openMovementDialog(
   name: string,
   action: "Add" | "Use" | "Count" = "Add",
 ): Promise<HTMLElement> {
-  fireEvent.click(screen.getByRole("button", { name: `${action} ${name}` }));
+  if (action === "Count") {
+    fireEvent.click(
+      within(openMore(name)).getByRole("menuitem", { name: `Count ${name}` }),
+    );
+  } else {
+    fireEvent.click(screen.getByRole("button", { name: `${action} ${name}` }));
+  }
   return screen.findByRole("dialog", { name: `Record movement — ${name}` });
 }
 
@@ -123,7 +137,7 @@ describe("InventoryPage with mocked data", () => {
     // 45 × ₱2.50 = ₱112.50; Ice is free.
     expect(within(chip("Total value")).getByText("₱112.50")).toBeDefined();
     // Ice (0 <= 0) is the only low row.
-    const low = within(chip("Low stock")).getByText("1");
+    const low = within(chip("Running low")).getByText("1");
     expect(low.className).toContain("text-danger");
     expect(within(chip("Items")).getByText("2")).toBeDefined();
   });
@@ -146,19 +160,79 @@ describe("InventoryPage with mocked data", () => {
     expect(screen.getByText("No items match your search.")).toBeDefined();
   });
 
-  it("shows a danger Low badge on low rows and a neutral OK otherwise", async () => {
+  it("shows a danger Low stock badge and tint on low rows and an ok In stock badge otherwise", async () => {
     stubFetch();
     renderInventory();
     await screen.findByText("Milk");
 
     const milkRow = row("Milk");
-    const okBadge = within(milkRow).getByText("OK");
-    expect(okBadge.className).toContain("text-muted");
-    expect(within(milkRow).queryByText("Low")).toBeNull();
+    const okBadge = within(milkRow).getByText("In stock");
+    expect(okBadge.className).toContain("text-ok");
+    expect(within(milkRow).queryByText("Low stock")).toBeNull();
+    expect(milkRow.className).not.toContain("bg-danger-tint");
 
     const iceRow = row("Ice");
-    const lowBadge = within(iceRow).getByText("Low");
+    const lowBadge = within(iceRow).getByText("Low stock");
     expect(lowBadge.className).toContain("text-danger");
+    expect(iceRow.className).toContain("bg-danger-tint");
+  });
+
+  it("lists low items first and can filter to low stock only", async () => {
+    stubFetch();
+    renderInventory();
+    await screen.findByText("Milk");
+
+    // Ice (low) sorts above Milk even though the server sent Milk first.
+    const names = Array.from(document.querySelectorAll("tbody tr")).map(
+      (tr) => tr.querySelector("td")?.textContent,
+    );
+    expect(names).toEqual(["Ice", "Milk"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Low stock (1)" }));
+    expect(screen.queryByText("Milk")).toBeNull();
+    expect(screen.getByText("Ice")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "All items" }));
+    expect(screen.getByText("Milk")).toBeDefined();
+  });
+
+  it("keeps only Add and Use visible and moves the rest into an accessible More menu", async () => {
+    stubFetch();
+    renderInventory();
+    await screen.findByText("Milk");
+
+    const milk = row("Milk");
+    expect(within(milk).getByRole("button", { name: "Add Milk" })).toBeDefined();
+    expect(within(milk).getByRole("button", { name: "Use Milk" })).toBeDefined();
+    expect(screen.queryByLabelText("Count Milk")).toBeNull();
+    expect(screen.queryByLabelText("Edit Milk")).toBeNull();
+    expect(screen.queryByLabelText("Delete Milk")).toBeNull();
+
+    const trigger = screen.getByRole("button", { name: "More actions for Milk" });
+    expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+    const menu = openMore("Milk");
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      within(menu).getAllByRole("menuitem").map((item) => item.getAttribute("aria-label")),
+    ).toEqual(["Count Milk", "Show history for Milk", "Edit Milk", "Delete Milk"]);
+    // Focus moves into the menu; arrow keys walk the items.
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Count Milk");
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "Show history for Milk",
+    );
+
+    // Escape closes and returns focus to the trigger.
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // An outside press closes it too.
+    openMore("Milk");
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("drops the quick −1/+1 buttons and inline movement forms", async () => {
@@ -271,26 +345,25 @@ describe("InventoryPage with mocked data", () => {
 
     // The inline history section moved to /inventory/history (own page);
     // the row keeps a plain link there.
-    const link = screen.getByRole("link", {
+    const link = within(openMore("Milk")).getByRole("menuitem", {
       name: "Show history for Milk",
     });
+    expect(link.tagName).toBe("A");
     expect(link.getAttribute("href")).toBe("/inventory/history?item=1");
     expect(screen.queryByLabelText("History for Milk")).toBeNull();
   });
 
-  it("styles the row History link with the shared action link", async () => {
+  it("gives every More menu item a 44px touch target", async () => {
     stubFetch();
     renderInventory();
     await screen.findByText("Milk");
 
-    const link = screen.getByRole("link", {
-      name: "Show history for Milk",
-    });
-
-    // The plan moves route actions onto the shared text-action style; it
-    // stays inline-flex through `.action-link` and keeps the icon gap.
-    expect(link.className).toContain("action-link");
-    expect(link.className).toContain("gap-2");
+    for (const item of within(openMore("Milk")).getAllByRole("menuitem")) {
+      expect(item.className).toContain("min-h-11");
+    }
+    expect(
+      screen.getByRole("button", { name: "More actions for Milk" }).className,
+    ).toContain("min-h-11");
   });
 
   it("labels the stock action Add and the movement option Add stock", async () => {
@@ -338,6 +411,7 @@ describe("InventoryPage with mocked data", () => {
     renderInventory();
     await screen.findByText("Milk");
 
+    openMore("Milk");
     fireEvent.click(screen.getByLabelText("Edit Milk"));
     const dialog = await screen.findByRole("dialog", { name: "Edit Milk" });
     // Prefix query keeps the qty/unit read-out; the appended sentence
@@ -376,7 +450,7 @@ describe("InventoryPage add-item dialog (review fix wave)", () => {
     renderInventory();
     await screen.findByText("Milk");
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Add item" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add item" }));
     const dialog = await screen.findByRole("dialog", { name: "Add stock item" });
     const form = within(dialog)
       .getByLabelText("Add stock item form")
@@ -426,7 +500,7 @@ describe("InventoryPage add-item dialog (review fix wave)", () => {
     renderInventory();
     await screen.findByText("No stock items yet");
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Add item" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add item" }));
     const dialog = await screen.findByRole("dialog", { name: "Add stock item" });
     expect(within(dialog).getByLabelText("Add stock item form")).toBeDefined();
   });
@@ -451,7 +525,7 @@ describe("InventoryPage add-item dialog (review fix wave)", () => {
     renderInventory();
     await screen.findByText("Milk");
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Add item" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add item" }));
     const dialog = await screen.findByRole("dialog", { name: "Add stock item" });
     const form = within(dialog)
       .getByLabelText("Add stock item form")
@@ -557,6 +631,7 @@ describe("InventoryPage price, edit, delete, restock (Task 8)", () => {
     renderInventory();
     await screen.findByText("Milk");
 
+    openMore("Milk");
     fireEvent.click(screen.getByLabelText("Edit Milk"));
     const dialog = await screen.findByRole("dialog", { name: "Edit Milk" });
     // qty is not directly editable: no qty/count field inside the dialog.
@@ -599,6 +674,7 @@ describe("InventoryPage price, edit, delete, restock (Task 8)", () => {
     renderInventory();
     await screen.findByText("Sugar");
 
+    openMore("Sugar");
     fireEvent.click(screen.getByLabelText("Delete Sugar"));
     fireEvent.click(await screen.findByLabelText("Confirm delete Sugar"));
 
@@ -619,6 +695,7 @@ describe("InventoryPage price, edit, delete, restock (Task 8)", () => {
     renderInventory();
     await screen.findByText("Milk");
 
+    openMore("Milk");
     fireEvent.click(screen.getByLabelText("Delete Milk"));
     fireEvent.click(await screen.findByLabelText("Confirm delete Milk"));
 
@@ -632,6 +709,7 @@ describe("InventoryPage price, edit, delete, restock (Task 8)", () => {
     renderInventory();
     await screen.findByText("Ice");
 
+    openMore("Ice");
     fireEvent.click(screen.getByLabelText("Edit Ice"));
     const dialog = await screen.findByRole("dialog", { name: "Edit Ice" });
     // Unit is optional: empty value submits fine.
@@ -657,6 +735,7 @@ describe("InventoryPage price, edit, delete, restock (Task 8)", () => {
     renderInventory();
     await screen.findByText("Milk");
 
+    openMore("Milk");
     fireEvent.click(screen.getByLabelText("Edit Milk"));
     const dialog = await screen.findByRole("dialog", { name: "Edit Milk" });
     fireEvent.change(within(dialog).getByLabelText("Low-stock threshold"), {
@@ -678,7 +757,7 @@ describe("InventoryPage standard unit pickers", () => {
     renderInventory();
     await screen.findByText("Milk");
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Add item" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add item" }));
     const dialog = await screen.findByRole("dialog", { name: "Add stock item" });
     const unit = within(dialog).getByLabelText("Unit") as HTMLSelectElement;
     expect(unit.tagName).toBe("SELECT");
@@ -714,6 +793,7 @@ describe("InventoryPage standard unit pickers", () => {
     renderInventory();
     await screen.findByText("Sprite");
 
+    openMore("Sprite");
     fireEvent.click(screen.getByLabelText("Edit Sprite"));
     const dialog = await screen.findByRole("dialog", { name: "Edit Sprite" });
     const unit = within(dialog).getByLabelText("Unit") as HTMLSelectElement;
@@ -755,7 +835,10 @@ describe("InventoryPage kitchen stock actions (Task 5)", () => {
       screen.getByRole("button", { name: "Add Milk" }),
     ).toBeDefined();
     expect(screen.getByRole("button", { name: "Use Milk" })).toBeDefined();
-    expect(screen.getByRole("button", { name: "Count Milk" })).toBeDefined();
+    expect(
+      within(openMore("Milk")).getByRole("menuitem", { name: "Count Milk" }),
+    ).toBeDefined();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
     // Inventory is independent from the menu: no recipe-derived column,
     // sync control, or used-in note anywhere on the page or in the dialog.

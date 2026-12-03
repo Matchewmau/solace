@@ -158,7 +158,10 @@ describe("InventoryHistoryPage (own route)", () => {
     await screen.findByText("Milk");
 
     fireEvent.click(
-      screen.getByRole("link", { name: "Show history for Milk" }),
+      screen.getByRole("button", { name: "More actions for Milk" }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Show history for Milk" }),
     );
 
     // Navigation lands on the dedicated history route with a real table.

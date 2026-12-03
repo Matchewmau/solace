@@ -50,37 +50,32 @@ function withBrandFallback(
 
 const MenuFallback = (
   <RouteFallback
-    eyebrow="Cafe"
-    title="Solace"
-    tagline="Warm espresso, quiet room."
+    title="Menu"
+    tagline="Everything on the register, by type. Tap an item to see its sales or edit it."
   />
 );
 const GuideFallback = (
   <RouteFallback
-    eyebrow="Cafe"
-    title="Barista Guide"
-    tagline="Brew steps for every drink."
+    title="Barista guide"
+    tagline="Brew steps and ingredients for every drink."
   />
 );
 const FinanceFallback = (
   <RouteFallback
-    eyebrow="Cafe"
     title="Finance"
     tagline="Bills, expenses, and payables."
   />
 );
 const DashboardFallback = (
   <RouteFallback
-    eyebrow="Cafe"
     title="Dashboard"
     tagline="Month net, average day sale, dues, and best sellers."
   />
 );
 const ShowcaseFallbackRoute = (
   <RouteFallback
-    eyebrow="Solace · Showcase"
     title="Showcase"
-    tagline="Warm espresso, quiet room."
+    tagline="Warm espresso, quiet room. A slow-turning mark in brand ink and accent."
   />
 );
 

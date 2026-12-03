@@ -22,18 +22,58 @@ import { sortCategories } from "../lib/sortCategories";
 import { PaySheet, formatMoney } from "../components/PaySheet";
 import { useDialogFocus } from "../components/Dialog";
 import { useMediaQuery } from "../lib/useMediaQuery";
+import { Badge, Button, EmptyState } from "../components/ui";
 
+/** Segmented payment toggle: the chosen method reads solid ink. */
 const methodButton = (pressed: boolean) =>
-  pressed
-    ? "press flex-1 min-h-11 bg-ink px-4 py-4 text-lg font-semibold text-paper hover:bg-ink/90"
-    : "press flex-1 min-h-11 border border-ink px-4 py-4 text-lg font-semibold hover:bg-ink/[0.04]";
+  `press min-h-12 rounded-[8px] px-4 text-base font-semibold ${
+    pressed
+      ? "bg-ink text-paper"
+      : "text-muted hover:bg-surface hover:text-ink"
+  }`;
 
+/** Category filter pill (one scrollable row below lg). */
 const categoryButton = (pressed: boolean) =>
-  `press shrink-0 min-h-11 border px-4 text-sm font-semibold ${
+  `press shrink-0 snap-start min-h-11 rounded-full border px-4 text-sm font-semibold ${
     pressed
       ? "border-ink bg-ink text-paper"
-      : "border-ink/30 hover:border-ink/60 hover:bg-ink/[0.04]"
+      : "border-line bg-surface text-ink hover:border-ink/60"
   }`;
+
+/** Tiny local glyphs (kept here so POS stays off the shared icon set). */
+function PlusIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+    >
+      <path d="M8 3v10M3 8h10" />
+    </svg>
+  );
+}
+
+function MinusIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+    >
+      <path d="M3 8h10" />
+    </svg>
+  );
+}
 
 /** Shown when Done may or may not have reached the server. */
 export const CHECKOUT_UNCERTAIN_MESSAGE =
@@ -88,18 +128,20 @@ function OrderTab({
     order.fromDay !== undefined && order.fromDay !== today ? order.fromDay : null;
   const count = order.lines.reduce((sum, line) => sum + line.qty, 0);
   const paid = order.sale?.paid === 1;
+  // Unpaid is a danger tint (never a solid red block); paid settles into
+  // the ok tint; an open order with lines carries the crema left edge.
   const status =
     order.status === "done"
       ? paid
         ? "bg-ok-tint border border-ok-border text-ink"
-        : "bg-danger text-paper"
+        : "bg-danger-tint border border-danger/25 text-ink"
       : order.lines.length === 0
-        ? "border border-dashed border-ink/40 text-muted"
-        : "border border-ink/20 border-l-4 border-l-accent bg-paper text-ink";
+        ? "border border-dashed border-ink/25 text-muted"
+        : "border border-line border-l-4 border-l-accent bg-paper text-ink";
   const className = [
-    "press shrink-0 min-h-11 flex flex-col items-start gap-0.5 px-3 py-2 text-left text-sm font-semibold",
+    "press shrink-0 min-h-11 flex flex-col items-start gap-0.5 rounded-box px-3 py-2 text-left text-sm",
     status,
-    selected ? "ring-2 ring-ink" : "hover:ring-1 hover:ring-ink/25",
+    selected ? "ring-2 ring-ink" : "hover:ring-1 hover:ring-ink/20",
     celebrating ? "pop-glow" : "",
   ]
     .filter(Boolean)
@@ -115,24 +157,29 @@ function OrderTab({
     >
       {order.status === "done" ? (
         <>
-          <span>
+          <span className="font-semibold">
             {order.label} ({count})
           </span>{" "}
-          <span className="text-xs font-normal">
+          <span
+            className={`text-xs font-semibold ${paid ? "text-ok" : "text-danger"}`}
+          >
             {paid ? "Paid" : "Unpaid"} ·{" "}
             {formatPeso(order.sale?.total_cents ?? 0)}
           </span>
           {fromOtherDay !== null ? (
-            <span className="text-xs font-normal">from {fromOtherDay}</span>
+            <span className="text-xs text-muted">from {fromOtherDay}</span>
           ) : null}
         </>
       ) : (
         <>
-          <span>
-            Open · {count} items · {formatPeso(cartTotalCents(order.lines, items))}
+          <span className="font-semibold">
+            Open<span className="sr-only"> · </span>
+          </span>
+          <span className="text-xs text-muted">
+            {count} items · {formatPeso(cartTotalCents(order.lines, items))}
           </span>
           {fromOtherDay !== null ? (
-            <span className="text-xs font-normal">from {fromOtherDay}</span>
+            <span className="text-xs text-muted">from {fromOtherDay}</span>
           ) : null}
         </>
       )}
@@ -264,6 +311,16 @@ export default function PosPage() {
       : items.filter((item) => item.category_id === activeCategory);
   const totalCents = cartTotalCents(active.lines, items);
   const cartQty = active.lines.reduce((sum, line) => sum + line.qty, 0);
+  // Per-item count in the open order (all variants), for the tile pill.
+  const inOrderQty = new Map<number, number>();
+  if (active.status === "open") {
+    for (const line of active.lines) {
+      inOrderQty.set(
+        line.menu_item_id,
+        (inOrderQty.get(line.menu_item_id) ?? 0) + line.qty,
+      );
+    }
+  }
   // Locked receipt for a finalized tab (null while the order is open).
   const doneSale = active.status === "done" ? active.sale : null;
 
@@ -398,63 +455,77 @@ export default function PosPage() {
   // below lg. Both wrappers reuse this body.
   const cartBody = (
     <>
-      <h2 className="text-2xl font-semibold">Order &middot; {today}</h2>
+      <header className="flex items-baseline justify-between gap-3">
+        <h2 className="text-xl font-semibold">Order</h2>
+        <p className="text-sm text-muted">{today}</p>
+      </header>
       {doneSale ? (
-        <div className="flex flex-col gap-3 border border-ink p-6">
-          <p className="text-lg font-semibold">Sale complete</p>
-          <p className="text-lg">{active.label} · Sale #{doneSale.id}</p>
-          <p className="text-sm text-muted">{doneSale.created_at}</p>
-          {doneSale.paid === 1 ? (
-            <span className="text-base font-semibold text-ok">PAID</span>
-          ) : (
-            <span className="text-base font-semibold text-danger">UNPAID</span>
-          )}
-          <p className="text-lg font-semibold text-accent">
-            {formatPeso(doneSale.total_cents)}
-          </p>
-          <p className="text-lg">{doneSale.payment === "cash" ? "Cash" : "GCash"}</p>
-          {doneSale.payment === "cash" &&
-          doneSale.received_cents != null ? (
-            <>
-              <p className="text-base">
-                Received {formatPeso(doneSale.received_cents)}
+        <div className="flex flex-col gap-4">
+          {/* Receipt slip: a paper card inside the white order panel. */}
+          <div className="flex flex-col gap-4 rounded-box bg-paper p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <p className="text-base font-semibold">Sale complete</p>
+                <p className="text-sm">{active.label} · Sale #{doneSale.id}</p>
+                <p className="text-xs text-muted">{doneSale.created_at}</p>
+              </div>
+              {doneSale.paid === 1 ? (
+                <Badge tone="ok">Paid</Badge>
+              ) : (
+                <Badge tone="danger">Unpaid</Badge>
+              )}
+            </div>
+            <div className="flex items-end justify-between gap-3">
+              <p className="figure text-3xl">
+                {formatPeso(doneSale.total_cents)}
               </p>
-              <p className="text-base">
-                Change {formatPeso(doneSale.change_cents ?? 0)}
+              <p className="text-sm font-medium text-muted">
+                {doneSale.payment === "cash" ? "Cash" : "GCash"}
               </p>
-            </>
-          ) : null}
-          <ul className="flex flex-col gap-2">
-            {doneSale.items.map((line) => {
-              const item = byId.get(line.menu_item_id);
-              const name = formatVariantLabel(
-                item?.name ?? `Item #${line.menu_item_id}`,
-                line.variant,
-              );
-              return (
-                <li key={lineKey(line)} className="flex items-baseline justify-between gap-4 border-b border-ink/10 pb-2">
-                  <span className="text-base font-semibold">
-                    {name} × {line.qty}
-                  </span>
-                  <span className="text-base text-accent">
-                    {formatPeso(line.unit_price_cents * line.qty)}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
+            </div>
+            {doneSale.payment === "cash" &&
+            doneSale.received_cents != null ? (
+              <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+                <p>Received {formatPeso(doneSale.received_cents)}</p>
+                <p>Change {formatPeso(doneSale.change_cents ?? 0)}</p>
+              </div>
+            ) : null}
+            <ul className="flex flex-col divide-y divide-line border-t border-line">
+              {doneSale.items.map((line) => {
+                const item = byId.get(line.menu_item_id);
+                const name = formatVariantLabel(
+                  item?.name ?? `Item #${line.menu_item_id}`,
+                  line.variant,
+                );
+                return (
+                  <li
+                    key={lineKey(line)}
+                    className="flex items-baseline justify-between gap-4 py-2"
+                  >
+                    <span className="min-w-0 text-sm font-semibold">
+                      {name} × {line.qty}
+                    </span>
+                    <span className="shrink-0 text-sm text-accent">
+                      {formatPeso(line.unit_price_cents * line.qty)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
           {doneSale.paid === 1 ? (
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="lg"
               onClick={() => void togglePaidTab(active.key, doneSale.id, 0)}
               disabled={detailBusy}
-              className="press min-h-11 border border-ink px-4 py-3 text-base font-semibold hover:bg-ink/[0.04] disabled:opacity-40"
             >
               Mark unpaid
-            </button>
+            </Button>
           ) : (
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              size="lg"
               onClick={() => {
                 // Cash opens the change calculator; GCash settles
                 // directly with no received amount.
@@ -465,10 +536,9 @@ export default function PosPage() {
                 }
               }}
               disabled={detailBusy}
-              className="press min-h-11 bg-ink px-4 py-3 text-base font-semibold text-paper hover:bg-ink/90 disabled:opacity-40"
             >
               Pay {formatMoney(doneSale.total_cents)}
-            </button>
+            </Button>
           )}
           {payOpen && doneSale.payment === "cash" ? (
             <PaySheet
@@ -487,36 +557,33 @@ export default function PosPage() {
             />
           ) : null}
           {detailError !== "" && !payOpen ? (
-            <p role="alert" className="text-base">
+            <p
+              role="alert"
+              className="rounded-box bg-danger-tint px-3 py-2 text-sm text-danger"
+            >
               {detailError}
             </p>
           ) : null}
-          <div className="flex gap-3">
-            <button
-              type="button"
+          <div className="grid grid-cols-2 gap-3">
+            <Button
+              variant="outline"
               onClick={editOrder}
               disabled={doneSale.paid === 1 || detailBusy}
-              className="press flex-1 min-h-11 border border-ink px-4 py-3 text-base font-semibold hover:bg-ink/[0.04] disabled:opacity-40"
             >
               Edit
-            </button>
+            </Button>
             {doneSale.paid === 1 ? (
-              <button
-                type="button"
-                onClick={closeReceipt}
-                className="press flex-1 min-h-11 border border-ink px-4 py-3 text-base font-semibold hover:bg-ink/[0.04]"
-              >
+              <Button variant="outline" onClick={closeReceipt}>
                 Close
-              </button>
+              </Button>
             ) : (
-              <button
-                type="button"
+              <Button
+                variant="danger"
                 onClick={() => void deleteOrder()}
                 disabled={detailBusy}
-                className="press flex-1 min-h-11 border border-red-600 px-4 py-3 text-base font-semibold text-red-600 hover:bg-danger/5 disabled:opacity-40"
               >
                 {detailBusy ? "Deleting…" : "Delete"}
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -526,39 +593,38 @@ export default function PosPage() {
             <div
               role="dialog"
               aria-label={`Choose ${promptItem.name} variant`}
-              className="flex flex-col gap-3 border border-ink p-4"
+              className="flex flex-col gap-3 rounded-box border border-accent/25 bg-accent-tint p-4"
             >
-              <p className="text-base font-semibold">
-                {promptItem.name} &middot; choose a variant
+              <p className="text-sm font-semibold">
+                Choose a variant for {promptItem.name}
               </p>
               <div className="flex flex-wrap gap-2">
                 {promptItem.variants.map((variant) => (
-                  <button
+                  <Button
                     key={variant}
-                    type="button"
+                    variant="outline"
                     onClick={() => {
                       addItem(active.key, promptItem.id, variant);
                       setPromptItem(null);
                     }}
-                    className="press min-h-11 border border-ink px-4 py-2 text-sm font-semibold hover:bg-ink/[0.04]"
                   >
                     {variant}
-                  </button>
+                  </Button>
                 ))}
               </div>
-              <button
-                type="button"
+              <Button
+                variant="ghost"
                 onClick={() => setPromptItem(null)}
-                className="inline-flex min-h-11 items-center self-start px-2 py-1 text-sm text-muted underline hover:text-ink"
+                className="self-start px-2"
               >
                 Cancel
-              </button>
+              </Button>
             </div>
           ) : null}
           {active.lines.length === 0 ? (
-            <p className="text-muted">Order is empty. Tap an item to add it.</p>
+            <EmptyState message="Order is empty. Tap an item to add it." />
           ) : (
-            <ul className="flex flex-col gap-4">
+            <ul className="flex flex-col divide-y divide-line">
               {active.lines.map((line) => {
                 const item = byId.get(line.menu_item_id);
                 const name = formatVariantLabel(
@@ -566,38 +632,43 @@ export default function PosPage() {
                   line.variant,
                 );
                 return (
-                  <li key={lineKey(line)} className="flex flex-col gap-2 border-b border-ink/10 pb-4">
+                  <li key={lineKey(line)} className="flex flex-col gap-2 py-3 first:pt-0">
                     <div className="flex items-baseline justify-between gap-4">
-                      <span className="text-base font-semibold">{name}</span>
-                      <span className="text-base text-accent">
+                      <span className="min-w-0 text-base font-semibold">{name}</span>
+                      <span className="shrink-0 text-base font-semibold text-accent">
                         {formatPeso((item?.price_cents ?? 0) * line.qty)}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        aria-label={`Decrease ${name} quantity`}
-                        onClick={() => setQty(active.key, line.menu_item_id, line.variant, line.qty - 1)}
-                        className="press min-h-11 min-w-11 border border-ink px-0 text-base font-semibold"
-                      >
-                        −
-                      </button>
-                      <span aria-label={`${name} quantity`} className="min-w-8 text-center text-base">
-                        {line.qty}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label={`Increase ${name} quantity`}
-                        onClick={() => setQty(active.key, line.menu_item_id, line.variant, line.qty + 1)}
-                        className="press min-h-11 min-w-11 border border-ink px-0 text-base font-semibold"
-                      >
-                        +
-                      </button>
+                      <div className="inline-flex items-center rounded-full border border-line bg-surface">
+                        <button
+                          type="button"
+                          aria-label={`Decrease ${name} quantity`}
+                          onClick={() => setQty(active.key, line.menu_item_id, line.variant, line.qty - 1)}
+                          className="press inline-flex min-h-11 min-w-11 items-center justify-center rounded-full hover:bg-ink/[0.05]"
+                        >
+                          <MinusIcon />
+                        </button>
+                        <span
+                          aria-label={`${name} quantity`}
+                          className="min-w-8 text-center text-base font-semibold"
+                        >
+                          {line.qty}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Increase ${name} quantity`}
+                          onClick={() => setQty(active.key, line.menu_item_id, line.variant, line.qty + 1)}
+                          className="press inline-flex min-h-11 min-w-11 items-center justify-center rounded-full hover:bg-ink/[0.05]"
+                        >
+                          <PlusIcon />
+                        </button>
+                      </div>
                       <button
                         type="button"
                         aria-label={`Remove ${name} from cart`}
                         onClick={() => removeLine(active.key, line.menu_item_id, line.variant)}
-                        className="press ml-auto inline-flex min-h-11 items-center px-2 py-1 text-sm text-muted underline hover:text-danger"
+                        className="press ml-auto inline-flex min-h-11 items-center rounded-box px-2 text-sm text-muted underline hover:text-danger"
                       >
                         Remove
                       </button>
@@ -607,15 +678,20 @@ export default function PosPage() {
               })}
             </ul>
           )}
-          <p className="text-xl font-semibold">
-            Total <span className="text-accent">{formatPeso(totalCents)}</span>
-          </p>
+          <div className="flex items-baseline justify-between gap-3 border-t border-line pt-4">
+            <span className="text-sm font-medium text-muted">Total</span>
+            <span className="figure text-3xl">{formatPeso(totalCents)}</span>
+          </div>
           {active.sale ? (
             <p className="text-sm text-muted">
               Editing {active.label} — payment can be changed before Done. Tap items to stage changes, then Done to save.
             </p>
           ) : null}
-          <div className="flex gap-3">
+          <div
+            role="group"
+            aria-label="Payment method"
+            className="grid grid-cols-2 gap-1 rounded-box bg-ink/[0.05] p-1"
+          >
             <button
               type="button"
               aria-pressed={active.payment === "cash"}
@@ -633,26 +709,23 @@ export default function PosPage() {
               GCash
             </button>
           </div>
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            size="lg"
             onClick={() => void checkout()}
             disabled={active.lines.length === 0 || pending}
-            className="press min-h-11 bg-ink px-4 py-3 text-base font-semibold text-paper hover:bg-ink/90 disabled:opacity-40"
+            className="w-full"
           >
             {pending ? "Saving…" : "Done"}
-          </button>
+          </Button>
           {error !== "" ? (
-            <div className="flex flex-col items-start gap-2">
-              <p role="alert" className="text-base">
+            <div className="flex flex-col items-start gap-2 rounded-box bg-danger-tint p-3">
+              <p role="alert" className="text-sm text-danger">
                 {error}
               </p>
-              <button
-                type="button"
-                onClick={() => void checkout()}
-                className="press min-h-11 border border-ink px-4 py-2 text-sm font-semibold hover:bg-ink/[0.04]"
-              >
+              <Button variant="outline" onClick={() => void checkout()}>
                 Retry
-              </button>
+              </Button>
             </div>
           ) : null}
         </>
@@ -661,25 +734,22 @@ export default function PosPage() {
   );
 
   return (
-    <main className="min-h-screen bg-paper text-ink">
-      {/* Day cue: raised by the store's stale-day guard, never blocks the POS. */}
+    <main className="min-h-screen overflow-x-clip bg-paper text-ink">
+      {/* Day cue: raised by the store's stale-day guard, never blocks the POS.
+          Right padding on phones keeps Dismiss clear of the fixed dues bell. */}
       {rolloverCue ? (
         <div
           role="status"
-          className="flex items-center justify-between gap-3 border-b border-ink/10 bg-accent-soft/15 px-4 py-2"
+          className="flex items-center justify-between gap-3 border-b border-line bg-accent-tint py-2 pr-16 pl-4 sm:pl-6 md:pr-6"
         >
           <p className="text-sm font-semibold">
             {orders.some((order) => order.fromDay !== undefined && order.fromDay !== today)
               ? "New day — unpaid tabs from earlier days are kept; new orders start fresh"
               : "New day — Order #1 starts fresh"}
           </p>
-          <button
-            type="button"
-            onClick={dismissRolloverCue}
-            className="press min-h-11 border border-ink px-4 text-sm font-semibold hover:bg-ink/[0.04]"
-          >
+          <Button variant="outline" onClick={dismissRolloverCue} className="shrink-0">
             Dismiss
-          </button>
+          </Button>
         </div>
       ) : null}
       <div className="flex min-h-screen">
@@ -687,22 +757,19 @@ export default function PosPage() {
             its scroll so a long day of orders never pushes the register away. */}
         <aside
           aria-label="Order rail"
-          className="sticky top-0 hidden h-screen w-36 shrink-0 self-start flex-col gap-2 overflow-hidden border-r border-ink/10 bg-white p-3 lg:flex"
+          className="sticky top-0 hidden h-screen w-40 shrink-0 self-start flex-col gap-3 overflow-hidden border-r border-line bg-surface px-2 py-4 xl:flex"
         >
-          <h2 className="shrink-0 text-xs font-semibold tracking-widest text-muted">
-            ORDERS
-          </h2>
-          <button
-            type="button"
-            onClick={newTab}
-            className="press shrink-0 min-h-11 border border-dashed border-ink px-3 py-2 text-sm font-semibold hover:bg-ink/[0.04]"
-          >
-            New order
-          </button>
+          <h2 className="shrink-0 px-2 text-base font-semibold">Orders</h2>
+          <div className="shrink-0 px-1">
+            <Button variant="outline" onClick={newTab} className="w-full">
+              <PlusIcon />
+              New order
+            </Button>
+          </div>
           <div
             role="tablist"
             aria-label="Orders"
-            className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain pr-1"
+            className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain p-1"
           >
             {orders.map((order) => (
               <OrderTab
@@ -717,20 +784,23 @@ export default function PosPage() {
             ))}
           </div>
         </aside>
-        <div className="flex min-w-0 flex-1 flex-col gap-8 px-4 pt-8 pb-28 sm:px-6 sm:pt-12 lg:pb-12">
-          <header className="flex flex-col gap-3">
-            <p className="label text-xs text-muted">Cafe</p>
+        <div className="flex min-w-0 flex-1 flex-col gap-5 px-4 pt-6 pb-28 sm:gap-6 sm:px-6 sm:pt-8 lg:pb-10">
+          {/* pr-14 keeps the phone title row clear of the fixed dues bell. */}
+          <header className="flex flex-col gap-1.5 pr-14 md:pr-0">
             <h1 className="page-title">POS</h1>
-            <p className="text-sm text-muted">Tap to add, checkout with cash or GCash.</p>
+            <p className="text-sm text-muted">
+              Tap items to add them, then check out with cash or GCash.
+            </p>
           </header>
           {/* Phone chips (below lg) stand in for the rail's order column. */}
           {!isDesktopCart ? (
-            <div className="flex flex-nowrap items-stretch gap-2 overflow-x-auto lg:hidden">
+            <div className="-mx-4 flex flex-nowrap items-stretch gap-2 overflow-x-auto px-4 py-1 [scrollbar-width:none] sm:-mx-6 sm:px-6 xl:hidden">
               <button
                 type="button"
                 onClick={newTab}
-                className="press shrink-0 min-h-11 border border-dashed border-ink px-3 py-2 text-sm font-semibold hover:bg-ink/[0.04]"
+                className="press inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-box border border-ink/15 bg-surface px-3 text-sm font-semibold hover:border-ink/45"
               >
+                <PlusIcon />
                 New order
               </button>
               <div role="tablist" aria-label="Order chips" className="flex flex-nowrap gap-2">
@@ -748,97 +818,124 @@ export default function PosPage() {
               </div>
             </div>
           ) : null}
-        {isLoading ? (
-          <p aria-busy="true" aria-label="Loading menu" className="py-16 text-center text-muted">
-            Loading menu…
-          </p>
-        ) : isError ? (
-          <div className="flex flex-col items-start gap-4 py-16">
-            <p role="alert" className="text-lg">
-              Could not load the menu.
+          {isLoading ? (
+            <p aria-busy="true" aria-label="Loading menu" className="py-16 text-center text-muted">
+              Loading menu…
             </p>
-            <button
-              type="button"
-              className="press min-h-11 border border-ink px-4 py-2 text-sm font-semibold hover:bg-ink/[0.04]"
-              onClick={() => {
-                void categoriesQuery.refetch();
-                void itemsQuery.refetch();
-              }}
-            >
-              Retry
-            </button>
-          </div>
-        ) : (
-          <>
-          <div className="grid gap-10 lg:grid-cols-[1fr_320px]">
-            <section aria-label="Menu items" className="flex flex-col gap-6">
-              <div className="flex flex-nowrap gap-2 overflow-x-auto md:flex-wrap" role="group" aria-label="Category filter">
-                <button
-                  type="button"
-                  aria-pressed={activeCategory === "all"}
-                  onClick={() => setActiveCategory("all")}
-                  className={categoryButton(activeCategory === "all")}
+          ) : isError ? (
+            <div className="flex flex-col items-start gap-4 py-16">
+              <p role="alert" className="text-lg">
+                Could not load the menu.
+              </p>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  void categoriesQuery.refetch();
+                  void itemsQuery.refetch();
+                }}
+              >
+                Retry
+              </Button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start xl:grid-cols-[minmax(0,1fr)_340px]">
+              <section aria-label="Menu items" className="flex min-w-0 flex-col gap-4">
+                {/* One scrollable row of pills below lg (bleeds to the page
+                    edge so nothing looks clipped); wraps at lg+. */}
+                <div
+                  className="-mx-4 flex snap-x flex-nowrap gap-2 overflow-x-auto scroll-px-4 px-4 py-1 [scrollbar-width:none] sm:-mx-6 sm:scroll-px-6 sm:px-6 lg:mx-0 lg:flex-wrap lg:overflow-visible lg:px-0"
+                  role="group"
+                  aria-label="Category filter"
                 >
-                  All
-                </button>
-                {categories.map((category) => (
                   <button
-                    key={category.id}
                     type="button"
-                    aria-pressed={activeCategory === category.id}
-                    onClick={() => setActiveCategory(category.id)}
-                    className={categoryButton(activeCategory === category.id)}
+                    aria-pressed={activeCategory === "all"}
+                    onClick={() => setActiveCategory("all")}
+                    className={categoryButton(activeCategory === "all")}
                   >
-                    {category.name}
+                    All
                   </button>
-                ))}
-              </div>
-              {visible.length === 0 ? (
-                <p className="py-16 text-center text-muted">No items available</p>
-              ) : (
-                <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-4">
-                  {visible.map((item) => (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (active.status !== "open") return;
-                          if (item.variants.length > 0) {
-                            setPromptItem(item);
-                          } else {
-                            addItem(active.key, item.id);
-                          }
-                        }}
-                        className="press card-interactive flex h-full w-full flex-col items-start gap-1 border border-ink/25 px-4 py-3 text-left"
-                      >
-                        <span className="text-base font-semibold">{item.name}</span>
-                        <span className="text-base text-accent">{formatPeso(item.price_cents)}</span>
-                      </button>
-                    </li>
+                  {categories.map((category) => (
+                    <button
+                      key={category.id}
+                      type="button"
+                      aria-pressed={activeCategory === category.id}
+                      onClick={() => setActiveCategory(category.id)}
+                      className={categoryButton(activeCategory === category.id)}
+                    >
+                      {category.name}
+                    </button>
                   ))}
-                </ul>
-              )}
-            </section>
-            {isDesktopCart ? (
-              <section aria-label="Cart" className="hidden flex-col gap-6 lg:flex">
-                {cartBody}
+                </div>
+                {visible.length === 0 ? (
+                  <EmptyState message="No items available" />
+                ) : (
+                  <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+                    {visible.map((item) => {
+                      const inOrder = inOrderQty.get(item.id) ?? 0;
+                      return (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (active.status !== "open") return;
+                              if (item.variants.length > 0) {
+                                setPromptItem(item);
+                              } else {
+                                addItem(active.key, item.id);
+                              }
+                            }}
+                            className={`press card-interactive relative flex h-full min-h-24 w-full flex-col items-start justify-between gap-3 rounded-box border bg-surface p-3.5 text-left ${
+                              inOrder > 0 ? "border-accent/50" : "border-line"
+                            }`}
+                          >
+                            <span className="pr-7 text-[15px] leading-snug font-semibold break-words">
+                              {item.name}
+                            </span>
+                            <span className="text-sm font-semibold text-accent">
+                              {formatPeso(item.price_cents)}
+                            </span>
+                            {inOrder > 0 ? (
+                              <span className="absolute top-2.5 right-2.5 inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-ink px-1.5 text-xs font-semibold text-paper">
+                                <span className="sr-only">In order: </span>
+                                {inOrder}
+                              </span>
+                            ) : null}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
               </section>
-            ) : null}
-          </div>
-          </>
-        )}
+              {isDesktopCart ? (
+                <section
+                  aria-label="Cart"
+                  className="hidden flex-col gap-5 rounded-[var(--radius-panel)] border border-line bg-surface p-5 lg:sticky lg:top-6 lg:flex lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto lg:overscroll-contain"
+                >
+                  {cartBody}
+                </section>
+              ) : null}
+            </div>
+          )}
         </div>
       </div>
-      {/* Below lg the cart moves into an overlay; the fixed bar opens it and
-          sits above the phone nav, clear of the tablet rail at md+. */}
+      {/* Below lg the cart moves into an overlay; the fixed ink bar opens it
+          and floats above the phone nav, clear of the tablet rail at md+. */}
       {!isDesktopCart ? (
         <>
           <button
             type="button"
             onClick={() => setCartOpen(true)}
-            className="press fixed inset-x-0 bottom-[var(--bottom-nav-height)] z-30 flex min-h-11 items-center justify-center gap-2 border-t border-ink/10 bg-paper px-4 text-sm font-semibold hover:bg-ink/[0.04] md:bottom-0 md:left-52 lg:hidden"
+            className="press fixed inset-x-3 bottom-[var(--bottom-nav-height)] z-30 mb-3 flex min-h-11 items-center justify-between gap-3 rounded-[var(--radius-panel)] bg-ink py-2.5 pr-2.5 pl-4 text-left text-paper shadow-float hover:bg-ink/90 md:bottom-0 md:left-[calc(5rem+0.75rem)] md:mb-4 lg:hidden"
           >
-            {cartQty} items · {formatPeso(totalCents)} · View order
+            <span className="flex flex-col leading-tight">
+              <span className="text-xs text-paper/70">{cartQty} items</span>
+              <span className="figure text-xl">{formatPeso(totalCents)}</span>
+            </span>
+            <span className="inline-flex min-h-10 items-center rounded-box bg-paper/10 px-3 text-sm font-semibold">
+              View order
+            </span>
           </button>
           {cartOpen ? (
             <div
@@ -855,20 +952,19 @@ export default function PosPage() {
                 onClick={(event) => event.stopPropagation()}
                 className={
                   isTablet
-                    ? "drawer-in fixed right-0 top-0 z-40 h-full w-96 max-w-full overflow-y-auto overscroll-contain rounded-l-box bg-paper px-6 pt-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] text-ink shadow-sheet"
-                    : "sheet-up fixed inset-x-0 bottom-0 z-40 max-h-[85vh] overflow-y-auto overscroll-contain rounded-t-box bg-paper px-6 pt-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] text-ink shadow-sheet"
+                    ? "drawer-in fixed right-0 top-0 z-40 h-full w-96 max-w-full overflow-y-auto overscroll-contain rounded-l-box bg-surface px-6 pt-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] text-ink shadow-sheet"
+                    : "sheet-up fixed inset-x-0 bottom-0 z-40 max-h-[85vh] overflow-y-auto overscroll-contain rounded-t-box bg-surface px-5 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))] text-ink shadow-sheet"
                 }
               >
-                <div className="mb-2 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setCartOpen(false)}
-                    className="press inline-flex min-h-11 items-center px-2 py-1 text-sm text-muted underline hover:text-ink"
-                  >
+                {!isTablet ? (
+                  <div aria-hidden="true" className="mx-auto mb-1 h-1 w-10 rounded-full bg-ink/15" />
+                ) : null}
+                <div className="mb-1 flex justify-end">
+                  <Button variant="ghost" onClick={() => setCartOpen(false)} className="px-2">
                     Close
-                  </button>
+                  </Button>
                 </div>
-                <section aria-label="Cart" className="flex flex-col gap-6">
+                <section aria-label="Cart" className="flex flex-col gap-5">
                   {cartBody}
                 </section>
               </div>

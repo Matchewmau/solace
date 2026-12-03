@@ -244,12 +244,12 @@ describe("FinancePayablesPage", () => {
     await vi.waitFor(() => expect(deleted).toEqual(["/api/payables/2"]));
   });
 
-  it("+ Add payable opens the dialog and submits postPayable", async () => {
+  it("Add payable opens the dialog and submits postPayable", async () => {
     stubFetch();
     renderPage();
     await screen.findByText("Overdue Supplier");
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Add payable" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add payable" }));
     const dialog = screen.getByRole("dialog", { name: "Add payable" });
     const form = within(dialog).getByLabelText(
       "Add payable form",

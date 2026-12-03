@@ -170,19 +170,13 @@ function renderFinance() {
   );
 }
 
-/** The boxed group titled `name` (Box renders a named `<section>`). */
-function region(name: string) {
-  return screen.getByRole("region", { name });
-}
-
 describe("FinancePage money dashboard", () => {
   it("renders the money-in / money-out / net strip with month totals", async () => {
     stubDashboard();
     renderFinance();
 
-    const summary = await screen.findByRole("region", {
-      name: "Cash flow · October 2026",
-    });
+    const summary = await screen.findByRole("region", { name: "Cash flow" });
+    expect(within(summary).getByText("October 2026")).toBeDefined();
     const moneyIn = within(summary).getByText("Money in").closest("div") as HTMLElement;
     expect(within(moneyIn).getByText("₱303")).toBeDefined();
 
@@ -229,68 +223,59 @@ describe("FinancePage money dashboard", () => {
     }
   });
 
-  it("shows the salaries drill box with the month total and count", async () => {
+  it("links the salaries ledger with the month total and count", async () => {
     stubDashboard();
     renderFinance();
 
-    const salaries = await screen.findByRole("region", { name: "Salaries" });
+    const ledgers = await screen.findByRole("region", { name: "Ledgers" });
+    const salaries = within(ledgers).getByRole("link", { name: /^Salaries/ });
     expect(within(salaries).getByText("₱10")).toBeDefined();
     expect(within(salaries).getByText("1 paid this month")).toBeDefined();
-    expect(
-      within(salaries).getByRole("link", { name: "Open" }).getAttribute("href"),
-    ).toBe("/finance/salaries");
+    expect(salaries.getAttribute("href")).toBe("/finance/salaries");
   });
 
-  it("renders the five drill-in boxes with numbers, hints, and Open links", async () => {
+  it("renders the five ledger link cards with totals and counts", async () => {
     stubDashboard();
     renderFinance();
 
-    const bills = await screen.findByRole("region", { name: "Bills" });
+    const ledgers = await screen.findByRole("region", { name: "Ledgers" });
+    const ledger = (name: string) =>
+      within(ledgers).getByRole("link", { name: new RegExp(`^${name}`) });
+
+    const bills = ledger("Bills");
     expect(within(bills).getByText("₱3000")).toBeDefined();
     expect(within(bills).getByText("2 unpaid")).toBeDefined();
-    expect(
-      within(bills).getByRole("link", { name: "Open" }).className,
-    ).toContain("action-link");
-    expect(
-      within(bills).getByRole("link", { name: "Open" }).getAttribute("href"),
-    ).toBe("/finance/bills");
+    expect(bills.getAttribute("href")).toBe("/finance/bills");
 
-    const expenses = region("Expenses");
+    const expenses = ledger("Expenses");
     expect(within(expenses).getByText("₱40")).toBeDefined();
     expect(within(expenses).getByText("2 this month")).toBeDefined();
-    expect(
-      within(expenses).getByRole("link", { name: "Open" }).getAttribute("href"),
-    ).toBe("/finance/expenses");
+    expect(expenses.getAttribute("href")).toBe("/finance/expenses");
 
-    const payables = region("Payables");
+    const payables = ledger("Payables");
     expect(within(payables).getByText("₱1000")).toBeDefined();
     expect(within(payables).getByText("3 open")).toBeDefined();
     const overdue = within(payables).getByText("1 overdue");
     expect(overdue.className).toContain("text-danger");
-    expect(
-      within(payables).getByRole("link", { name: "Open" }).getAttribute("href"),
-    ).toBe("/finance/payables");
+    expect(payables.getAttribute("href")).toBe("/finance/payables");
 
-    const loans = region("Loans");
+    const loans = ledger("Loans");
     expect(within(loans).getByText("₱900")).toBeDefined();
     expect(within(loans).getByText("1 outstanding")).toBeDefined();
-    expect(
-      within(loans).getByRole("link", { name: "Open" }).getAttribute("href"),
-    ).toBe("/finance/loans");
+    expect(loans.getAttribute("href")).toBe("/finance/loans");
 
-    const salaries = region("Salaries");
+    const salaries = ledger("Salaries");
     expect(within(salaries).getByText("₱10")).toBeDefined();
     expect(within(salaries).getByText("1 paid this month")).toBeDefined();
-    expect(
-      within(salaries).getByRole("link", { name: "Open" }).getAttribute("href"),
-    ).toBe("/finance/salaries");
+    expect(salaries.getAttribute("href")).toBe("/finance/salaries");
   });
 
   it("hides the overdue badge when nothing is overdue", async () => {
     stubDashboard({ ...dashboard, overdue_payables_count: 0 });
     renderFinance();
 
-    const payables = await screen.findByRole("region", { name: "Payables" });
+    const ledgers = await screen.findByRole("region", { name: "Ledgers" });
+    const payables = within(ledgers).getByRole("link", { name: /^Payables/ });
     expect(within(payables).queryByText(/overdue/i)).toBeNull();
   });
 
@@ -314,9 +299,7 @@ describe("FinancePage cash-flow summary", () => {
     stubDashboard();
     renderFinance();
 
-    const summary = await screen.findByRole("region", {
-      name: "Cash flow · October 2026",
-    });
+    const summary = await screen.findByRole("region", { name: "Cash flow" });
     expect(within(summary).getByText("Money in")).toBeDefined();
     expect(within(summary).getByText("Money out")).toBeDefined();
     expect(within(summary).getByText("Net")).toBeDefined();

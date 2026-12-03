@@ -186,7 +186,7 @@ describe("TodayPage", () => {
     expect(screen.queryByRole("button", { name: /Mark unpaid/ })).toBeNull();
   });
 
-  it("summary strip renders Cash/GCash/sales/Next Order stat chips", async () => {
+  it("summary strip renders Cash/GCash/sales/Next order stat chips", async () => {
     globalThis.fetch = vi.fn(async (url: unknown) => {
       const u = String(url);
       if (u.startsWith("/api/sales/summary"))
@@ -210,13 +210,14 @@ describe("TodayPage", () => {
     expect(screen.getByText("₱160")).toBeDefined();
     expect(screen.getByText("₱90")).toBeDefined();
     expect(screen.getByText("2 sales")).toBeDefined();
-    expect(screen.getByText("Next Order")).toBeDefined();
+    expect(screen.getByText("Next order")).toBeDefined();
     expect(screen.getByText("#4")).toBeDefined();
-    // Readability strip: live paid/unpaid split and the average sale.
+    // Readability strip: live paid/unpaid split and the average sale, one
+    // compact three-column row at every width.
     expect(screen.getByText("Paid sales")).toBeDefined();
     expect(
       screen.getByText("Paid sales").closest(".grid")?.className,
-    ).toContain("grid-cols-1");
+    ).toContain("grid-cols-3");
     expect(screen.getByText("Unpaid sales")).toBeDefined();
     expect(screen.getByText("Average sale")).toBeDefined();
     expect(screen.getByText("₱125")).toBeDefined();

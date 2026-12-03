@@ -120,9 +120,6 @@ describe("FinanceBillsPage", () => {
 
     expect(await screen.findByRole("table", { name: "Bills" })).toBeDefined();
     expect(
-      screen.getByRole("link", { name: "Back to finance" }).className,
-    ).toContain("back-link");
-    expect(
       screen.getByRole("link", { name: "Back to finance" }).getAttribute("href"),
     ).toBe("/finance");
 
@@ -247,7 +244,7 @@ describe("FinanceBillsPage", () => {
     renderPage();
     await screen.findByText("Meralco");
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Add bill" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add bill" }));
     const dialog = screen.getByRole("dialog", { name: "Add bill" });
     const form = within(dialog).getByLabelText(
       "Add bill form",
@@ -317,7 +314,7 @@ describe("FinanceBillsPage", () => {
     renderPage();
     await screen.findByText("Meralco");
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Add bill" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add bill" }));
     const dialog = screen.getByRole("dialog", { name: "Add bill" });
     const form = within(dialog).getByLabelText(
       "Add bill form",

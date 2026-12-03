@@ -190,13 +190,13 @@ describe("MenuShowcase toolbar and filtering", () => {
 describe("MenuShowcase add/edit and popup (Task 7)", () => {
   it("opens the add form from the Add button", async () => {
     render(<MenuShowcase categories={categories} items={items} />);
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add item" }));
     expect(await screen.findByLabelText("Name")).toBeDefined();
   });
 
   it("add form has name, type from existing categories, price, and Food-only variants", async () => {
     render(<MenuShowcase categories={categories} items={items} />);
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add item" }));
 
     expect(await screen.findByLabelText("Name")).toBeDefined();
     expect(screen.getByLabelText("Type")).toBeDefined();
@@ -225,7 +225,7 @@ describe("MenuShowcase add/edit and popup (Task 7)", () => {
       .spyOn(menuApi, "postMenuItem")
       .mockResolvedValue({ ...items[0], id: 98 });
     renderShowcase();
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add item" }));
     await screen.findByLabelText("Name");
 
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Iced Latte" } });
@@ -244,7 +244,7 @@ describe("MenuShowcase add/edit and popup (Task 7)", () => {
       .spyOn(menuApi, "postMenuItem")
       .mockResolvedValue({ ...items[0], id: 99 });
     renderShowcase();
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add item" }));
     await screen.findByLabelText("Name");
 
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Flat White" } });
@@ -376,7 +376,7 @@ describe("MenuShowcase add/edit and popup (Task 7)", () => {
       .spyOn(menuApi, "postMenuItem")
       .mockResolvedValue({ ...items[0], id: 99 });
     renderShowcase();
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add item" }));
     await screen.findByLabelText("Name");
     const form = screen.getByLabelText("Add menu item form").closest("form") as HTMLFormElement;
     fireEvent.submit(form);
@@ -464,20 +464,20 @@ describe("MenuShowcase add/edit and popup (Task 7)", () => {
 });
 
 describe("MenuShowcase menu item dialog on the Dialog primitive (Task 21)", () => {
-  it("opens the add dialog labelled with focus inside it and Save/Cancel", async () => {
+  it("opens the add dialog labelled with focus inside it and Add item/Cancel", async () => {
     renderShowcase();
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add item" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Add menu item" });
     expect(dialog.getAttribute("aria-modal")).toBe("true");
     expect(dialog.contains(document.activeElement)).toBe(true);
-    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDefined();
+    expect(within(dialog).getByRole("button", { name: "Add item" })).toBeDefined();
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDefined();
   });
 
   it("closes the add dialog on Escape", async () => {
     renderShowcase();
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add item" }));
     await screen.findByRole("dialog", { name: "Add menu item" });
 
     fireEvent.keyDown(document, { key: "Escape" });

@@ -125,25 +125,26 @@ describe("SideNav shell", () => {
     expect(pages.className).toContain("top-0");
     expect(pages.className).toContain("left-0");
     expect(pages.className).toContain("h-screen");
-    // Wide enough for icon+word rows, and nothing scrolls inside: every
-    // tab shows at once for quick navigation.
-    expect(pages.className).toContain("w-52");
-    expect(pages.className).toContain("lg:w-56");
+    // Compact 80px icon rail on tablets, full 240px rail on desktops;
+    // nothing scrolls inside: every tab shows at once.
+    expect(pages.className).toContain("w-20");
+    expect(pages.className).toContain("lg:w-60");
     // Fixed removes the rail from flow, so the page column must reserve
     // the same width beside it.
     const content = pages.nextElementSibling as HTMLElement;
-    expect(content.className).toContain("md:pl-52");
-    expect(content.className).toContain("lg:pl-56");
+    expect(content.className).toContain("md:pl-20");
+    expect(content.className).toContain("lg:pl-60");
     const dashboard = rail().getByRole("link", { name: "Dashboard" });
     expect(dashboard.className).toContain("min-h-11");
-    expect(dashboard.className).toContain("text-[15px]");
+    expect(dashboard.className).toContain("lg:text-[15px]");
     expect(dashboard.className).toContain("focus-paper");
     const list = dashboard.parentElement;
     expect(list?.className).not.toContain("overflow");
     for (const name of tabs) {
       const link = rail().getByRole("link", { name });
-      expect(link.className).toContain("flex-row");
-      expect(link.className).not.toContain("flex-col");
+      // Icon over label on tablets, icon beside label on desktops.
+      expect(link.className).toContain("lg:flex-row");
+      expect(link.className).toContain("max-lg:flex-col");
       const icon = link.querySelector("svg");
       expect(icon).not.toBeNull();
       expect(icon?.getAttribute("aria-hidden")).toBe("true");

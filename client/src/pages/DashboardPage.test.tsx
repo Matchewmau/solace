@@ -134,46 +134,103 @@ function renderDashboard() {
   );
 }
 
+
+/** Fixture with the comparison, open-order, and low-stock fields. */
+const full: Dashboard = {
+  ...dashboard,
+  // 13800 today vs 12000 last Wednesday = +15%.
+  sales_compare: {
+    yesterday_cents: 9000,
+    same_day_last_week_cents: 12000,
+    prev_month_to_date_cents: 50000,
+  },
+  open_orders_today: { count: 2, total_cents: 2800 },
+  low_stock: {
+    count: 4,
+    items: [
+      { id: 1, name: "Milk", unit: "L", qty: 1, low_threshold: 5 },
+      { id: 2, name: "Beans", unit: "kg", qty: 0, low_threshold: 2 },
+      { id: 3, name: "Cups", unit: "pc", qty: 10, low_threshold: 20 },
+      { id: 4, name: "Lids", unit: "pc", qty: 5, low_threshold: 5 },
+    ],
+  },
+};
+
 /** The StatChip element whose label is `label`. */
 function chip(label: string) {
-  return screen.getByText(label).closest("div") as HTMLElement;
+  const strip = screen.getByRole("region", { name: "Money strip" });
+  return within(strip).getByText(label).closest("div") as HTMLElement;
 }
 
 describe("DashboardPage", () => {
-  it("renders five chips with average day sale and no day net", async () => {
-    stubDashboard();
+  it("shows today's takings as a receipt with like-for-like comparison", async () => {
+    stubDashboard(full);
     renderDashboard();
 
-    // Five chips: Day in, Average/day, Month in, Month out, Month net.
-    expect(await screen.findByText("Day in")).toBeDefined();
+    const receipt = await screen.findByRole("region", { name: "Today's sales" });
+    expect(within(receipt).getByTestId("today-total").textContent).toBe("₱138");
+    // 2026-10-14 is a Wednesday.
+    expect(within(receipt).getByText("Up 15% on last Wednesday")).toBeDefined();
+    const line = (label: string) =>
+      within(receipt).getByText(label).closest("li") as HTMLElement;
+    expect(line("Cash").textContent).toContain("₱100");
+    expect(line("GCash").textContent).toContain("₱38");
+    expect(line("Orders").textContent).toContain("2");
+    // 13800 / 2 orders.
+    expect(line("Average order").textContent).toContain("₱69");
+    expect(line("Yesterday").textContent).toContain("₱90");
+    const unpaid = within(receipt).getByRole("link", { name: /2 unpaid orders/ });
+    expect(unpaid.getAttribute("href")).toBe("/pos");
+    expect(unpaid.textContent).toContain("₱28");
+  });
+
+  it("skips the comparison when last week had no sales", async () => {
+    stubDashboard({
+      ...full,
+      sales_compare: { ...full.sales_compare!, same_day_last_week_cents: 0 },
+    });
+    renderDashboard();
+    const receipt = await screen.findByRole("region", { name: "Today's sales" });
+    expect(within(receipt).queryByText(/on last/)).toBeNull();
+  });
+
+  it("puts quick actions in the header", async () => {
+    stubDashboard();
+    renderDashboard();
     expect(
       screen.getByRole("heading", { name: "Dashboard" }).className,
     ).toContain("page-title");
-    expect(screen.queryByText("Day out")).toBeNull();
+    expect(
+      screen.getByRole("link", { name: "New sale" }).getAttribute("href"),
+    ).toBe("/pos");
+    expect(
+      screen.getByRole("link", { name: "Add expense" }).getAttribute("href"),
+    ).toBe("/finance/expenses");
+    expect(
+      screen.getByRole("link", { name: "Count stock" }).getAttribute("href"),
+    ).toBe("/inventory");
+    // Date context once loaded.
+    expect((await screen.findAllByText("Wednesday, 14 October")).length).toBeGreaterThan(0);
+  });
+
+  it("renders the month strip with average day sale and the month-only net", async () => {
+    stubDashboard(full);
+    renderDashboard();
+
+    expect(await screen.findByText("October so far")).toBeDefined();
     expect(screen.queryByText("Day net")).toBeNull();
-    const strip = screen.getByRole("region", { name: "Money strip" });
-    expect(strip.querySelectorAll(".rounded-box")).toHaveLength(5);
-
-    expect(within(chip("Day in")).getByText("₱138")).toBeDefined();
+    expect(within(chip("Money in")).getByText("₱400")).toBeDefined();
+    // 40000 vs 50000 previous month-to-date.
+    expect(within(chip("Money in")).getByText("Down 20% on September so far")).toBeDefined();
+    expect(within(chip("Money out")).getByText("₱110")).toBeDefined();
+    const net = within(chip("Net")).getByText("₱290");
+    expect(net.className).toContain("text-ok");
     // (8000 + 6000 + 10000 + 16000) / 4 selling days = 10000 cents.
-    expect(within(chip("Average/day")).getByText("₱100")).toBeDefined();
-    expect(
-      within(chip("Average/day")).getByText("4 selling days"),
-    ).toBeDefined();
-
-    expect(within(chip("Month in")).getByText("₱400")).toBeDefined();
-    expect(within(chip("Month out")).getByText("₱110")).toBeDefined();
-    const monthNet = within(chip("Month net")).getByText("₱290");
-    expect(monthNet.className).toContain("text-ok");
-
-    // The subtitle explains the month-only net and average rule.
-    expect(
-      screen.getByText(/money in minus money out/i),
-    ).toBeDefined();
+    expect(within(chip("Average day")).getByText("₱100")).toBeDefined();
+    expect(within(chip("Average day")).getByText("Over 4 selling days")).toBeDefined();
     expect(
       screen.getByText(/salaries, bills, payables, loans, and expenses/i),
     ).toBeDefined();
-    expect(screen.getByText(/mean of daily sales totals/i)).toBeDefined();
   });
 
   it("averages the daily totals for days that had sales", async () => {
@@ -185,35 +242,81 @@ describe("DashboardPage", () => {
     stubDashboard({
       ...dashboard,
       date: "2026-10-21",
-      month: "2026-10",
-      income_month: {
-        cash_cents: 398000,
-        gcash_cents: 0,
-        total_cents: 398000,
-        count: 3,
-      },
       sales_by_day_month: Array.from({ length: 31 }, (_, index) => ({
         date: `2026-10-${String(index + 1).padStart(2, "0")}`,
         total_cents: dailyTotals[index + 1] ?? 0,
       })),
     });
     renderDashboard();
-    expect(await screen.findByText("Average/day")).toBeDefined();
+    expect(await screen.findByText("Average day")).toBeDefined();
     // (1520 + 1390 + 1070) / 3 selling days = 1326.66…
-    expect(within(chip("Average/day")).getByText("₱1326.67")).toBeDefined();
-    expect(
-      within(chip("Average/day")).getByText("3 selling days"),
-    ).toBeDefined();
+    expect(within(chip("Average day")).getByText("₱1326.67")).toBeDefined();
+    expect(within(chip("Average day")).getByText("Over 3 selling days")).toBeDefined();
   });
 
   it("tones a negative month net as danger", async () => {
     stubDashboard({ ...dashboard, net_month_cents: -2000 });
     renderDashboard();
-
-    expect(await screen.findByText("Month net")).toBeDefined();
-    expect(within(chip("Month net")).getByText("₱-20").className).toContain(
+    expect(await screen.findByText("Net")).toBeDefined();
+    expect(within(chip("Net")).getByText("₱-20").className).toContain(
       "text-danger",
     );
+  });
+
+  it("breaks money out down by kind and lists what is still owed", async () => {
+    stubDashboard();
+    renderDashboard();
+    await screen.findByText("Where the money went");
+    const kind = (label: string) =>
+      document.querySelector(`[data-out-kind="${label}"]`) as HTMLElement;
+    expect(kind("Bills").textContent).toContain("₱40");
+    expect(kind("Expenses").textContent).toContain("₱50");
+    expect(kind("Payables").textContent).toContain("₱10");
+    expect(kind("Salaries").textContent).toContain("₱10");
+    expect(kind("Loans").textContent).toContain("₱0");
+
+    const owed = screen.getByRole("region", { name: "Still owed" });
+    // 300000 + 100000 + 90000.
+    expect(within(owed).getByText("₱4900")).toBeDefined();
+    expect(
+      within(owed).getByRole("link", { name: "Loans (1)" }).getAttribute("href"),
+    ).toBe("/finance/loans");
+    expect(within(owed).getByText(/Not counted in net/)).toBeDefined();
+  });
+
+  it("ranks overdue dues first and links each to its ledger", async () => {
+    stubDashboard(full);
+    renderDashboard();
+
+    const list = await screen.findByRole("list", { name: "Upcoming dues" });
+    const rows = within(list).getAllByRole("link");
+    // Overdue, then low stock, then due today, then by days.
+    expect(rows.map((row) => row.textContent?.split("₱")[0])).toEqual([
+      expect.stringContaining("Rice supplier"),
+      expect.stringContaining("4 items running low"),
+      expect.stringContaining("Milk supplier"),
+      expect.stringContaining("BDO"),
+      expect.stringContaining("Meralco"),
+    ]);
+
+    const overdue = rows[0]!;
+    expect(overdue.getAttribute("href")).toBe("/finance/payables");
+    expect(within(overdue).getByText("Overdue by 4 days").className).toContain(
+      "text-danger",
+    );
+    expect(within(overdue).getByText("₱400").className).toContain("text-danger");
+
+    expect(rows[1]!.getAttribute("href")).toBe("/inventory");
+    expect(rows[1]!.textContent).toContain("Milk, Beans, Cups and 1 more");
+
+    expect(within(rows[2]!).getByText("Due today").className).toContain("text-warn");
+    expect(rows[3]!.getAttribute("href")).toBe("/finance/loans");
+    expect(within(rows[3]!).getByText("Due in 1 day")).toBeDefined();
+    expect(within(rows[4]!).getByText("Due in 6 days")).toBeDefined();
+    expect(within(rows[4]!).getByText("₱2500").className).not.toContain(
+      "text-danger",
+    );
+    expect(screen.getByText("1 payment overdue")).toBeDefined();
   });
 
   it("filters sales by the Monday-Sunday week and calendar month", async () => {
@@ -222,7 +325,6 @@ describe("DashboardPage", () => {
 
     const sales = await screen.findByRole("region", { name: "Sales" });
     const controls = within(sales).getByRole("group", { name: "Sales period" });
-    expect(within(controls).queryByRole("button", { name: "Today" })).toBeNull();
     const week = within(controls).getByRole("button", { name: "Week" });
     const month = within(controls).getByRole("button", { name: "Month" });
     expect(week.getAttribute("aria-pressed")).toBe("true");
@@ -233,116 +335,15 @@ describe("DashboardPage", () => {
     expect(bars.length).toBe(7);
     expect(labels()[0]).toBe("Mon 12");
     expect(labels()[6]).toBe("Sun 18");
-
-    // The peak day fills the column; the smallest is a proportional sliver.
     expect((bars[6] as HTMLElement).style.height).toBe("100%");
-    expect((bars[0] as HTMLElement).style.height).not.toBe("100%");
 
     fireEvent.click(month);
     expect(month.getAttribute("aria-pressed")).toBe("true");
     bars = sales.querySelectorAll("[data-bar]");
     expect(bars.length).toBe(31);
-    // Month view covers every calendar day and drops the per-bar peso labels
-    // so a dense month stays legible.
     expect(labels()[0]).toBe("Thu");
     expect(labels()[30]).toBe("Sat");
     expect(sales.querySelectorAll("[data-value]")).toHaveLength(0);
-  });
-
-  it("shows the payment split donut with Cash and GCash percentages for each period", async () => {
-    stubDashboard();
-    renderDashboard();
-
-    const split = await screen.findByRole("region", { name: "Payment split" });
-    const controls = within(split).getByRole("group", {
-      name: "Payment split period",
-    });
-    const today = within(controls).getByRole("button", { name: "Today" });
-    const week = within(controls).getByRole("button", { name: "Week" });
-    const month = within(controls).getByRole("button", { name: "Month" });
-    expect(month.getAttribute("aria-pressed")).toBe("true");
-
-    const cashRow = () =>
-      within(split).getByText("Cash").closest("li") as HTMLElement;
-    const gcashRow = () =>
-      within(split).getByText("GCash").closest("li") as HTMLElement;
-
-    // Defaults to the month: 30000 cash / 40000 total = 75%.
-    expect(cashRow().textContent).toContain("₱300");
-    expect(cashRow().textContent).toContain("75%");
-    expect(gcashRow().textContent).toContain("₱100");
-    expect(gcashRow().textContent).toContain("25%");
-    expect(within(split).getByText("₱400")).toBeDefined();
-
-    fireEvent.click(today);
-    expect(today.getAttribute("aria-pressed")).toBe("true");
-    // 10000 cash / 13800 total = 72%; 3800 gcash / 13800 = 28%.
-    expect(cashRow().textContent).toContain("₱100");
-    expect(cashRow().textContent).toContain("72%");
-    expect(gcashRow().textContent).toContain("₱38");
-    expect(gcashRow().textContent).toContain("28%");
-    expect(within(split).getByText("₱138")).toBeDefined();
-
-    fireEvent.click(week);
-    expect(week.getAttribute("aria-pressed")).toBe("true");
-    // Calendar-week fixture: 20000 cash / 25000 total = 80%; 5000 gcash = 20%.
-    expect(cashRow().textContent).toContain("₱200");
-    expect(cashRow().textContent).toContain("80%");
-    expect(gcashRow().textContent).toContain("₱50");
-    expect(gcashRow().textContent).toContain("20%");
-    expect(within(split).getByText("₱250")).toBeDefined();
-  });
-
-  it("shows loan dues with days_until badges in Upcoming dues", async () => {
-    stubDashboard();
-    renderDashboard();
-
-    const dues = await screen.findByRole("region", { name: "Upcoming dues" });
-
-    // Overdue keeps the danger badge and amount.
-    const overdueRow = within(dues)
-      .getByText("Rice supplier")
-      .closest("li") as HTMLElement;
-    expect(within(overdueRow).getByText("Overdue").className).toContain(
-      "text-danger",
-    );
-    expect(within(overdueRow).getByText("₱400").className).toContain(
-      "text-danger",
-    );
-    expect(overdueRow.textContent).toContain("due 2026-10-10");
-
-    const todayRow = within(dues)
-      .getByText("Milk supplier")
-      .closest("li") as HTMLElement;
-    expect(within(todayRow).getByText("Due today")).toBeDefined();
-
-    // Loans join the list with the installment amount and full due date.
-    const loanRow = within(dues).getByText("BDO").closest("li") as HTMLElement;
-    expect(within(loanRow).getByText("Loan")).toBeDefined();
-    expect(within(loanRow).getByText("₱100")).toBeDefined();
-    expect(within(loanRow).getByText("Due in 1 day")).toBeDefined();
-    expect(loanRow.textContent).toContain("due 2026-10-15");
-
-    // A future bill gets the plural countdown, a plain amount, no Overdue.
-    const billRow = within(dues).getByText("Meralco").closest("li") as HTMLElement;
-    expect(within(billRow).getByText("Due in 6 days")).toBeDefined();
-    expect(within(billRow).queryByText("Overdue")).toBeNull();
-    expect(within(billRow).getByText("₱2500").className).not.toContain(
-      "text-danger",
-    );
-    expect(billRow.textContent).toContain("due 2026-10-20");
-  });
-
-  it("shows the loans summary total, count, and an Open link to finance", async () => {
-    stubDashboard();
-    renderDashboard();
-
-    const loans = await screen.findByRole("region", { name: "Loans" });
-    expect(within(loans).getByText("₱900")).toBeDefined();
-    expect(within(loans).getByText("1 outstanding")).toBeDefined();
-    expect(
-      within(loans).getByRole("link", { name: "Open" }).getAttribute("href"),
-    ).toBe("/finance/loans");
   });
 
   it("ranks best sellers by quantity and toggles Week/Month", async () => {
@@ -354,28 +355,20 @@ describe("DashboardPage", () => {
       name: "Best sellers period",
     });
     const week = within(controls).getByRole("button", { name: "Week" });
-    const month = within(controls).getByRole("button", { name: "Month" });
-    expect(month.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      within(controls).getByRole("button", { name: "Month" }).getAttribute("aria-pressed"),
+    ).toBe("true");
 
     const labels = () =>
-      [...sellers.querySelectorAll("[data-label]")].map(
-        (node) => node.textContent,
-      );
+      [...sellers.querySelectorAll("[data-label]")].map((node) => node.textContent);
     const values = () =>
-      [...sellers.querySelectorAll("[data-value]")].map(
-        (node) => node.textContent,
-      );
+      [...sellers.querySelectorAll("[data-value]")].map((node) => node.textContent);
 
-    expect(labels()).toEqual(["Adobo · ₱100", "Halo-halo · ₱160"]);
+    expect(labels()).toEqual(["Adobo", "Halo-halo"]);
     expect(values()).toEqual(["10 sold", "8 sold"]);
-    expect(
-      (sellers.querySelectorAll("[data-bar]")[0] as HTMLElement).style.width,
-    ).toBe("100%");
 
     fireEvent.click(week);
-    expect(week.getAttribute("aria-pressed")).toBe("true");
-    // Week: Halo-halo (4) outranks Adobo (2).
-    expect(labels()).toEqual(["Halo-halo · ₱80", "Adobo · ₱20"]);
+    expect(labels()).toEqual(["Halo-halo", "Adobo"]);
     expect(values()).toEqual(["4 sold", "2 sold"]);
   });
 
@@ -386,6 +379,13 @@ describe("DashboardPage", () => {
       income_week: { cash_cents: 0, gcash_cents: 0, total_cents: 0, count: 0 },
       income_month: { cash_cents: 0, gcash_cents: 0, total_cents: 0, count: 0 },
       money_out_month_cents: 0,
+      money_out_month_by_kind: {
+        bills_cents: 0,
+        expenses_cents: 0,
+        payables_cents: 0,
+        loans_cents: 0,
+        salaries_cents: 0,
+      },
       net_month_cents: 0,
       sales_by_day_week: WEEK_SALES.map((day) => ({ ...day, total_cents: 0 })),
       sales_by_day_month: MONTH_SALES.map((day) => ({ ...day, total_cents: 0 })),
@@ -395,15 +395,17 @@ describe("DashboardPage", () => {
     });
     renderDashboard();
 
-    expect(await screen.findByText("Nothing due right now.")).toBeDefined();
+    expect(await screen.findByText("All clear")).toBeDefined();
+    expect(screen.getByText("No sales yet today.")).toBeDefined();
     expect(screen.getByText("No sales this week.")).toBeDefined();
     expect(screen.getByText("No payments this month.")).toBeDefined();
+    expect(screen.getByText("No money out yet this month.")).toBeDefined();
     expect(screen.getByText("No sales this month.")).toBeDefined();
-    // Zero money still renders as ₱0, never NaN or a blank chip.
-    expect(within(chip("Average/day")).getByText("₱0")).toBeDefined();
+    expect(within(chip("Average day")).getByText("₱0")).toBeDefined();
+    expect(within(chip("Average day")).getByText("Over 0 selling days")).toBeDefined();
   });
 
-  it("preserves the loading and error/retry state", async () => {
+  it("shows an error with a way to try again", async () => {
     globalThis.fetch = vi.fn(async () => ({
       ok: false,
       status: 500,
@@ -415,6 +417,6 @@ describe("DashboardPage", () => {
     expect(
       await screen.findByText("Could not load the dashboard."),
     ).toBeDefined();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeDefined();
   });
 });

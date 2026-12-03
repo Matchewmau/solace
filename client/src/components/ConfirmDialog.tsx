@@ -1,4 +1,4 @@
-import { Dialog } from "./Dialog";
+import { Dialog, DialogActions } from "./Dialog";
 import { Button } from "./ui";
 
 /**
@@ -27,18 +27,26 @@ export function ConfirmDialog({
 }) {
   return (
     <Dialog open={open} onClose={onCancel} title={title}>
-      <p className="text-sm">{message}</p>
+      <p className="text-base text-ink/80">{message}</p>
       {error ? (
-        <p role="alert" className="mt-3 text-sm text-danger">
+        <p
+          role="alert"
+          className="mt-4 rounded-box bg-danger-tint px-3 py-2 text-sm text-danger"
+        >
           {error}
         </p>
       ) : null}
-      <div className="mt-6 flex flex-wrap justify-end gap-3">
+      <DialogActions>
         <Button onClick={onCancel}>Cancel</Button>
-        <Button variant="danger" disabled={pending} onClick={onConfirm}>
+        <Button
+          variant="danger"
+          disabled={pending}
+          loading={pending}
+          onClick={onConfirm}
+        >
           {confirmLabel}
         </Button>
-      </div>
+      </DialogActions>
     </Dialog>
   );
 }

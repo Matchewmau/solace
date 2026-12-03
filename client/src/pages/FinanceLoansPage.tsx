@@ -13,25 +13,69 @@ import {
 } from "../api/finance";
 import { formatPeso } from "../lib/formatPeso";
 import { Reveal } from "../components/motion";
-import DataTable, { type Column } from "../components/DataTable";
+import {
+  BODY_CELL,
+  BODY_ROW,
+  HEAD_CELL,
+  HEAD_ROW,
+  TABLE_PANEL,
+} from "../components/tableStyles";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Dialog } from "../components/Dialog";
 import { Field } from "../components/Field";
-import { Badge, Button, PageFrame } from "../components/ui";
+import { Badge, Box, Button, PageFrame, PageHeader } from "../components/ui";
 
 function LoadingSkeleton() {
   return (
     <div
-      className="flex flex-col gap-5"
+      className="flex flex-col gap-2"
       aria-busy="true"
       aria-label="Loading loans"
     >
       {[0, 1, 2].map((row) => (
-        <div key={row} className="h-5 w-full bg-ink/10" />
+        <div key={row} className="h-16 rounded-box bg-ink/[0.05]" />
       ))}
     </div>
   );
 }
+
+/*
+ * Ledger table. From `lg` up it is a plain table in a white panel (nine
+ * columns need the room); below `lg` each row becomes a compact card:
+ * lender and balance on the first line, terms and status under it, actions
+ * last. The row's ::after is the zero-height line break after line one.
+ */
+const TABLE = "w-full border-collapse text-left text-sm max-lg:block";
+const ROW = `${BODY_ROW} max-lg:flex max-lg:flex-wrap max-lg:items-center max-lg:gap-x-3 max-lg:gap-y-1 max-lg:py-3 max-lg:after:order-2 max-lg:after:basis-full max-lg:after:content-['']`;
+const CELL = `${BODY_CELL} max-lg:p-0`;
+const CELL_TITLE = `${CELL} font-semibold max-lg:order-1 max-lg:min-w-0 max-lg:flex-1`;
+const CELL_MONEY = `${CELL} text-right max-lg:order-3 max-lg:text-xs max-lg:text-muted`;
+const CELL_AMOUNT = `${CELL} figure text-right text-base max-lg:order-1`;
+const CELL_META = `${CELL} max-lg:order-3 max-lg:text-xs max-lg:text-muted`;
+const CELL_STATUS = `${CELL} max-lg:order-3 max-lg:ml-auto`;
+const CELL_ACTIONS = `${CELL} max-lg:order-4 max-lg:basis-full max-lg:pt-1`;
+
+function Icon({ d }: { d: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      className="h-4 w-4 shrink-0"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={d} />
+    </svg>
+  );
+}
+
+const ICON_BACK = "M10 3.5 5.5 8 10 12.5";
+const ICON_PLUS = "M8 3v10M3 8h10";
+const ICON_EDIT = "M10.5 2.5l3 3L6 13H3v-3z";
+const ICON_DELETE = "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5";
 
 /**
  * One dialog for both add and edit. Fields prefill from `loan` when editing;
@@ -257,7 +301,7 @@ function LoanDialog({
         </div>
       </form>
       {message ? (
-        <p role="alert" className="mt-2 text-sm text-accent">
+        <p role="alert" className="mt-2 text-sm text-danger">
           {message}
         </p>
       ) : null}
@@ -267,7 +311,7 @@ function LoanDialog({
 
 /**
  * Focused loans route (/finance/loans). Loans move out of the long
- * FinancePage into a drill-in page: a DataTable of balances, a per-row Pay
+ * FinancePage into a drill-in page: a responsive table of balances, a per-row Pay
  * dialog (amount defaults to the installment) and a History link to the
  * dedicated /finance/history route, plus a shared add/edit dialog. Row
  * actions follow the loan's state: settled loans only link to history, and
@@ -365,154 +409,190 @@ export default function FinanceLoansPage() {
     },
   });
 
-  const columns: Column<Loan>[] = [
-    { key: "lender", label: "Lender", render: (loan) => loan.lender },
-    {
-      key: "principal",
-      label: "Principal",
-      align: "right",
-      render: (loan) => formatPeso(loan.principal_cents),
-    },
-    {
-      key: "balance",
-      label: "Balance",
-      align: "right",
-      render: (loan) => formatPeso(loan.balance_cents),
-    },
-    {
-      key: "installment",
-      label: "Installment",
-      align: "right",
-      render: (loan) => formatPeso(loan.installment_cents),
-    },
-    { key: "due_date", label: "Next due", render: (loan) => loan.due_date },
-    {
-      key: "frequency",
-      label: "Repeats",
-      render: (loan) => (
-        <div className="flex flex-col">
-          <span>{loan.frequency === "weekly" ? "Weekly" : "Monthly"}</span>
-          <span className="text-xs text-muted">
-            {loan.end_date ? `until ${loan.end_date}` : "Until fully paid"}
-          </span>
-        </div>
-      ),
-    },
-    {
-      key: "alert_days",
-      label: "Alert",
-      render: (loan) =>
-        `${loan.alert_days} ${loan.alert_days === 1 ? "day" : "days"}`,
-    },
-    {
-      key: "status",
-      label: "Status",
-      render: (loan) =>
-        loan.balance_cents > 0 ? (
-          <Badge tone="danger">Outstanding</Badge>
-        ) : (
-          <Badge tone="ok">Paid</Badge>
-        ),
-    },
-  ];
-
   const loans = loansQuery.data ?? [];
 
   return (
     <main className="min-h-screen bg-paper text-ink">
       <PageFrame>
-        <Reveal className="flex flex-col gap-3">
-          <p className="label text-xs text-muted">Cafe</p>
-          <Link
-            to="/finance"
-            aria-label="Back to finance"
-            className="back-link self-start"
-          >
-            ← Back to finance
-          </Link>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="page-title">Loans</h1>
-            <Button
-              variant="primary"
-              onClick={() => {
-                setAddError(null);
-                setAddOpen(true);
-              }}
-            >
-              + Add loan
-            </Button>
-          </div>
-          <p className="text-sm text-muted">
-            Lenders, balances, and weekly or monthly installments.
-          </p>
+        <Reveal>
+          <PageHeader
+            eyebrow={
+              <Link
+                to="/finance"
+                aria-label="Back to finance"
+                className="-my-2 -ml-2 inline-flex min-h-11 items-center gap-1 rounded-box px-2 hover:text-ink"
+              >
+                <Icon d={ICON_BACK} />
+                Finance
+              </Link>
+            }
+            title="Loans"
+            description="Lenders, balances, and weekly or monthly installments."
+            actions={
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setAddError(null);
+                  setAddOpen(true);
+                }}
+              >
+                <Icon d={ICON_PLUS} />
+                Add loan
+              </Button>
+            }
+          />
         </Reveal>
         {loansQuery.isLoading ? (
           <LoadingSkeleton />
         ) : loansQuery.isError ? (
-          <div className="flex flex-col items-start gap-4 py-16">
-            <p role="alert" className="text-lg">
-              Could not load loans.
-            </p>
-            <Button variant="outline" onClick={() => void loansQuery.refetch()}>
-              Retry
-            </Button>
-          </div>
+          <Box>
+            <div className="flex flex-col items-start gap-3">
+              <p role="alert" className="text-base font-semibold">
+                Could not load loans.
+              </p>
+              <Button variant="outline" onClick={() => void loansQuery.refetch()}>
+                Retry
+              </Button>
+            </div>
+          </Box>
         ) : (
-          <DataTable
-            label="Loans"
-            columns={columns}
-            rows={loans}
-            rowKey={(loan) => loan.id}
-            emptyMessage="No loans recorded."
-            renderActions={(loan) => (
-              <>
-                {loan.balance_cents > 0 ? (
-                  <Button
-                    variant="outline"
-                    ariaLabel={`Pay ${loan.lender}`}
-                    ariaPressed={payingLoan?.id === loan.id}
-                    onClick={() => {
-                      setPayError(null);
-                      setPayingLoan(loan);
-                    }}
-                  >
-                    Pay
-                  </Button>
-                ) : null}
-                <Link
-                  to={`/finance/history?loan=${loan.id}`}
-                  aria-label={`View history for ${loan.lender}`}
-                  className="action-link"
-                >
-                  History
-                </Link>
-                {loan.balance_cents > 0 ? (
-                  <Button
-                    variant="outline"
-                    ariaLabel={`Edit ${loan.lender}`}
-                    onClick={() => {
-                      setEditError(null);
-                      setEditingLoan(loan);
-                    }}
-                  >
-                    Edit
-                  </Button>
-                ) : null}
-                {loan.balance_cents > 0 && loan.payment_count === 0 ? (
-                  <Button
-                    variant="outline"
-                    ariaLabel={`Delete ${loan.lender}`}
-                    onClick={() => {
-                      setDeleteError(null);
-                      setDeletingLoan(loan);
-                    }}
-                  >
-                    Delete
-                  </Button>
-                ) : null}
-              </>
-            )}
-          />
+          <div className={TABLE_PANEL}>
+            <table aria-label="Loans" className={TABLE}>
+              <thead className="max-lg:hidden">
+                <tr className={HEAD_ROW}>
+                  <th scope="col" className={HEAD_CELL}>Lender</th>
+                  <th scope="col" className={`${HEAD_CELL} text-right`}>
+                    Principal
+                  </th>
+                  <th scope="col" className={`${HEAD_CELL} text-right`}>
+                    Balance
+                  </th>
+                  <th scope="col" className={`${HEAD_CELL} text-right`}>
+                    Installment
+                  </th>
+                  <th scope="col" className={HEAD_CELL}>Next due</th>
+                  <th scope="col" className={HEAD_CELL}>Repeats</th>
+                  <th scope="col" className={HEAD_CELL}>Alert</th>
+                  <th scope="col" className={HEAD_CELL}>Status</th>
+                  <th scope="col" className={HEAD_CELL}>
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="max-lg:block">
+                {loans.length === 0 ? (
+                  <tr className="max-lg:block">
+                    <td
+                      colSpan={9}
+                      className="py-8 text-center text-sm text-muted max-lg:block"
+                    >
+                      No loans recorded.
+                    </td>
+                  </tr>
+                ) : (
+                  loans.map((loan) => (
+                    <tr key={loan.id} className={ROW}>
+                      <td data-label="Lender" className={CELL_TITLE}>
+                        {loan.lender}
+                      </td>
+                      <td data-label="Principal" className={CELL_MONEY}>
+                        <span className="lg:hidden">Principal </span>
+                        <span>{formatPeso(loan.principal_cents)}</span>
+                      </td>
+                      <td data-label="Balance" className={CELL_AMOUNT}>
+                        {formatPeso(loan.balance_cents)}
+                      </td>
+                      <td data-label="Installment" className={CELL_MONEY}>
+                        <span className="lg:hidden">Installment </span>
+                        <span>{formatPeso(loan.installment_cents)}</span>
+                      </td>
+                      <td data-label="Next due" className={CELL_META}>
+                        <span className="lg:hidden">Next due </span>
+                        <span>{loan.due_date}</span>
+                      </td>
+                      <td data-label="Repeats" className={CELL_META}>
+                        <span className="flex flex-col max-lg:flex-row max-lg:gap-1">
+                          <span>
+                            {loan.frequency === "weekly" ? "Weekly" : "Monthly"}
+                          </span>
+                          <span className="text-xs text-muted">
+                            {loan.end_date
+                              ? `until ${loan.end_date}`
+                              : "Until fully paid"}
+                          </span>
+                        </span>
+                      </td>
+                      <td data-label="Alert" className={CELL_META}>
+                        <span className="lg:hidden">Alert </span>
+                        <span>
+                          {`${loan.alert_days} ${loan.alert_days === 1 ? "day" : "days"}`}
+                        </span>
+                      </td>
+                      <td data-label="Status" className={CELL_STATUS}>
+                        {loan.balance_cents > 0 ? (
+                          <Badge tone="neutral">Outstanding</Badge>
+                        ) : (
+                          <Badge tone="ok">Paid</Badge>
+                        )}
+                      </td>
+                      <td data-label="Actions" className={CELL_ACTIONS}>
+                        <div className="flex items-center justify-end gap-1 max-lg:justify-start">
+                          {loan.balance_cents > 0 ? (
+                            <Button
+                              variant="outline"
+                              ariaLabel={`Pay ${loan.lender}`}
+                              ariaPressed={payingLoan?.id === loan.id}
+                              onClick={() => {
+                                setPayError(null);
+                                setPayingLoan(loan);
+                              }}
+                            >
+                              Pay
+                            </Button>
+                          ) : null}
+                          <Link
+                            to={`/finance/history?loan=${loan.id}`}
+                            aria-label={`View history for ${loan.lender}`}
+                            className="inline-flex min-h-11 items-center rounded-box px-3 text-sm font-semibold text-muted underline underline-offset-2 hover:text-ink"
+                          >
+                            History
+                          </Link>
+                          <span className="flex items-center max-lg:ml-auto">
+                            {loan.balance_cents > 0 ? (
+                              <Button
+                                variant="ghost"
+                                className="w-11 px-0"
+                                ariaLabel={`Edit ${loan.lender}`}
+                                onClick={() => {
+                                  setEditError(null);
+                                  setEditingLoan(loan);
+                                }}
+                              >
+                                <Icon d={ICON_EDIT} />
+                              </Button>
+                            ) : null}
+                            {loan.balance_cents > 0 && loan.payment_count === 0 ? (
+                              <Button
+                                variant="ghost"
+                                className="w-11 px-0"
+                                ariaLabel={`Delete ${loan.lender}`}
+                                onClick={() => {
+                                  setDeleteError(null);
+                                  setDeletingLoan(loan);
+                                }}
+                              >
+                                <Icon d={ICON_DELETE} />
+                              </Button>
+                            ) : null}
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         )}
       </PageFrame>
       <Dialog
@@ -561,7 +641,7 @@ export default function FinanceLoansPage() {
               </Button>
             </div>
             {payError ? (
-              <p role="alert" className="text-sm text-accent">
+              <p role="alert" className="text-sm text-danger">
                 {payError}
               </p>
             ) : null}

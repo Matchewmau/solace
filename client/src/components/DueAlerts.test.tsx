@@ -109,6 +109,11 @@ function renderAlertsWithNav(path: string) {
   return { ...result, client };
 }
 
+/** The panel stays closed until its trigger is clicked. */
+async function openAlerts() {
+  fireEvent.click(await screen.findByRole("button", { name: /due alert/ }));
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -121,7 +126,8 @@ describe("DueAlerts", () => {
     stubAlerts();
     renderAlerts();
 
-    expect(await screen.findByText("Rent")).toBeDefined();
+    await openAlerts();
+    expect(screen.getByText("Rent")).toBeDefined();
     expect(screen.getByText("Bank")).toBeDefined();
     expect(screen.getByText("Supplier")).toBeDefined();
 
@@ -135,13 +141,13 @@ describe("DueAlerts", () => {
     expect(screen.getByText("₱500")).toBeDefined();
     expect(screen.getByText("₱125.50")).toBeDefined();
 
-    // Status text, with overdue in the danger tone and due-soon in accent.
+    // Status text: overdue in danger, due today in warn, later muted.
     const overdue = screen.getByText("Overdue by 2 days");
     expect(overdue.className).toContain("text-danger");
     const dueToday = screen.getByText("Due today");
-    expect(dueToday.className).toContain("text-accent");
+    expect(dueToday.className).toContain("text-warn");
     const dueSoon = screen.getByText("Due in 2 days");
-    expect(dueSoon.className).toContain("text-accent");
+    expect(dueSoon.className).toContain("text-muted");
 
     // Each row links to its ledger.
     expect(
@@ -160,25 +166,23 @@ describe("DueAlerts", () => {
       ),
     ).toBe("/finance/payables");
 
-    // The expanded container announces politely.
+    // The open list announces politely inside a labelled dialog.
     const status = screen.getByRole("status");
     expect(status.getAttribute("aria-live")).toBe("polite");
-    expect(status.parentElement?.className).toBe(
-      "fixed right-3 top-3 z-40 w-[min(22rem,calc(100vw-2rem))]",
-    );
+    expect(screen.getByRole("dialog", { name: "Due soon" })).toBeDefined();
   });
 
   it("dismisses one alert for the current UTC day", async () => {
     stubAlerts();
     renderAlerts();
-    await screen.findByText("Rent");
+    await openAlerts();
 
     expect(
-      screen.getByRole("button", { name: "Dismiss due alert for Rent" }).className,
+      screen.getByRole("button", { name: "Hide Rent for today" }).className,
     ).toContain("min-h-11");
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Dismiss due alert for Rent" }),
+      screen.getByRole("button", { name: "Hide Rent for today" }),
     );
 
     expect(screen.queryByText("Rent")).toBeNull();
@@ -193,9 +197,9 @@ describe("DueAlerts", () => {
   it("dismisses all visible alerts", async () => {
     stubAlerts();
     renderAlerts();
-    await screen.findByText("Rent");
+    await openAlerts();
 
-    const dismissAll = screen.getByRole("button", { name: "Dismiss all" });
+    const dismissAll = screen.getByRole("button", { name: "Hide all for today" });
     expect(dismissAll.className).toContain("min-h-11");
     fireEvent.click(dismissAll);
 
@@ -218,13 +222,14 @@ describe("DueAlerts", () => {
     stubAlerts();
     renderAlerts();
 
-    expect(await screen.findByText("Rent")).toBeDefined();
+    await openAlerts();
+    expect(screen.getByText("Rent")).toBeDefined();
     expect(screen.getByText("Bank")).toBeDefined();
     expect(screen.getByText("Supplier")).toBeDefined();
 
     // A fresh dismissal replaces the stale day's key set.
     fireEvent.click(
-      screen.getByRole("button", { name: "Dismiss due alert for Rent" }),
+      screen.getByRole("button", { name: "Hide Rent for today" }),
     );
     expect(JSON.parse(localStorage.getItem(DISMISS_KEY) ?? "null")).toEqual({
       date: today(),
@@ -236,10 +241,10 @@ describe("DueAlerts", () => {
     vi.setSystemTime(new Date("2026-10-19T12:00:00Z"));
     stubAlerts();
     renderAlerts();
-    await screen.findByText("Rent");
+    await openAlerts();
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Dismiss due alert for Rent" }),
+      screen.getByRole("button", { name: "Hide Rent for today" }),
     );
     expect(JSON.parse(localStorage.getItem(DISMISS_KEY) ?? "null")).toEqual({
       date: "2026-10-19",
@@ -253,7 +258,7 @@ describe("DueAlerts", () => {
     // Dismissing another alert starts from today's active set, so yesterday's
     // key is neither applied nor re-persisted under today's date.
     fireEvent.click(
-      screen.getByRole("button", { name: "Dismiss due alert for Bank" }),
+      screen.getByRole("button", { name: "Hide Bank for today" }),
     );
 
     expect(JSON.parse(localStorage.getItem(DISMISS_KEY) ?? "null")).toEqual({
@@ -268,41 +273,58 @@ describe("DueAlerts", () => {
     cleanup();
     stubAlerts();
     renderAlerts();
-    expect(await screen.findByText("Rent")).toBeDefined();
+    await openAlerts();
+    expect(screen.getByText("Rent")).toBeDefined();
     expect(screen.queryByText("Bank")).toBeNull();
     expect(screen.getByText("Supplier")).toBeDefined();
   });
 
-  it("starts collapsed on /pos and expands when clicked", async () => {
+  it("starts closed on every route and opens when clicked", async () => {
     stubAlerts();
-    renderAlerts("/pos");
+    renderAlerts("/dashboard");
 
-    const pill = await screen.findByRole("button", { name: "Due soon · 3" });
-    expect(pill.getAttribute("aria-expanded")).toBe("false");
+    // 3 alerts, 1 overdue: the count badge says so and goes red.
+    const trigger = await screen.findByRole("button", {
+      name: "3 due alerts, 1 overdue",
+    });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger.querySelector("[data-count]")?.className).toContain(
+      "bg-danger",
+    );
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByText("Rent")).toBeNull();
 
-    fireEvent.click(pill);
-
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("status")).toBeDefined();
     expect(screen.getByText("Rent")).toBeDefined();
-    expect(screen.getByText("Bank")).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Due soon · 3" })).toBeNull();
+
+    // Escape closes it again.
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("resets the open state on every route change", async () => {
+  it("uses a calm badge when nothing is overdue", async () => {
+    stubAlerts(alerts.slice(1));
+    renderAlerts();
+    const trigger = await screen.findByRole("button", { name: "2 due alerts" });
+    expect(trigger.querySelector("[data-count]")?.className).not.toContain(
+      "bg-danger",
+    );
+  });
+
+  it("closes on every route change", async () => {
     stubAlerts();
     renderAlertsWithNav("/pos");
 
-    expect(await screen.findByRole("button", { name: "Due soon · 3" })).toBeDefined();
+    await openAlerts();
+    expect(screen.getByRole("status")).toBeDefined();
 
     fireEvent.click(screen.getByRole("link", { name: "Dashboard" }));
-    expect(await screen.findByRole("status")).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Due soon · 3" })).toBeNull();
-
-    fireEvent.click(screen.getByRole("link", { name: "POS" }));
-    expect(await screen.findByRole("button", { name: "Due soon · 3" })).toBeDefined();
     expect(screen.queryByRole("status")).toBeNull();
+    expect(
+      await screen.findByRole("button", { name: /due alert/ }),
+    ).toBeDefined();
   });
 
   it("renders nothing when there are no alerts", async () => {
@@ -313,7 +335,7 @@ describe("DueAlerts", () => {
       expect(client.getQueryState(["due-alerts"])?.status).toBe("success");
     });
     expect(screen.queryByRole("status")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Due soon/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /due alert/ })).toBeNull();
   });
 
   it("treats a raw array payload as no alerts", async () => {
@@ -328,7 +350,7 @@ describe("DueAlerts", () => {
       alerts: [],
     });
     expect(screen.queryByRole("status")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Due soon/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /due alert/ })).toBeNull();
   });
 
   it("ignores malformed alert entries instead of crashing", async () => {
@@ -344,7 +366,8 @@ describe("DueAlerts", () => {
     });
     renderAlerts();
 
-    expect(await screen.findByText("Rent")).toBeDefined();
+    await openAlerts();
+    expect(screen.getByText("Rent")).toBeDefined();
     expect(screen.queryByText("Bank")).toBeNull();
     expect(screen.queryByText("Supplier")).toBeNull();
     expect(screen.getByText("Bill")).toBeDefined();
@@ -353,10 +376,10 @@ describe("DueAlerts", () => {
   it("shows a new cycle key after a same-day dismissal", async () => {
     stubAlerts();
     const { client } = renderAlerts();
-    await screen.findByText("Rent");
+    await openAlerts();
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Dismiss due alert for Rent" }),
+      screen.getByRole("button", { name: "Hide Rent for today" }),
     );
     expect(screen.queryByText("Rent")).toBeNull();
 
@@ -390,7 +413,8 @@ describe("DueAlerts", () => {
     ]) {
       localStorage.setItem(DISMISS_KEY, raw);
       const view = renderAlerts();
-      expect(await screen.findByText("Rent")).toBeDefined();
+      await openAlerts();
+    expect(screen.getByText("Rent")).toBeDefined();
       view.unmount();
     }
   });
@@ -408,6 +432,6 @@ describe("DueAlerts", () => {
       expect(client.getQueryState(["due-alerts"])?.status).toBe("error");
     });
     expect(screen.queryByRole("status")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Due soon/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /due alert/ })).toBeNull();
   });
 });

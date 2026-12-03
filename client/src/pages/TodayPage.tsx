@@ -13,7 +13,26 @@ import { formatPeso } from "../lib/formatPeso";
 import { useOrders } from "../store/orders";
 import SaleDetailDialog from "../components/SaleDetailDialog";
 import SalesTable from "../components/SalesTable";
-import { Badge, Button, EmptyState, PageFrame, StatChip } from "../components/ui";
+import {
+  Badge,
+  Button,
+  EmptyState,
+  PageFrame,
+  PageHeader,
+  StatChip,
+} from "../components/ui";
+
+/** "Friday, 4 December" for the business date; falls back to the raw date. */
+function formatDayLabel(date: string): string {
+  const parsed = new Date(`${date}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return date;
+  return parsed.toLocaleDateString("en-PH", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+}
 
 /**
  * Today's sales page (Manila business day). Rows carry Void/Unvoid only — zero
@@ -138,20 +157,19 @@ export default function TodayPage() {
     );
   }
 
+  const unpaidCount = unpaid.length;
+
   return (
     <main className="min-h-screen bg-paper text-ink">
       <PageFrame>
-        <header className="flex flex-col gap-3">
-          <p className="label text-xs text-muted">Cafe</p>
-          <h1 className="page-title">Today &middot; {today}</h1>
-          <p className="text-sm text-muted">
-            Today&apos;s sales — void corrections only. Settling happens in
-            Order Details on the POS.
-          </p>
-        </header>
+        <PageHeader
+          eyebrow={formatDayLabel(today)}
+          title="Today"
+          description="Void corrections only. Settle orders in Order details on the POS."
+        />
         {summaryQuery.data ? (
-          <div className="flex flex-col gap-3">
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <div className="flex flex-col gap-2 sm:gap-3">
+            <div className="grid grid-cols-2 gap-2 sm:gap-3 md:grid-cols-4">
               <StatChip
                 label="Cash"
                 value={formatPeso(summaryQuery.data.cash_total_cents)}
@@ -171,42 +189,59 @@ export default function TodayPage() {
                 }`}
               />
               <StatChip
-                label="Next Order"
+                label="Next order"
                 value={`#${summaryQuery.data.next_order_number}`}
               />
             </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <StatChip
-                label="Paid sales"
-                value={countLabel(paidLive.length, "sale")}
-                tone="ok"
-              />
-              <StatChip
-                label="Unpaid sales"
-                value={countLabel(unpaidLive.length, "sale")}
-                tone={unpaidLive.length > 0 ? "danger" : "default"}
-              />
-              <StatChip
-                label="Average sale"
-                value={formatPeso(averageCents)}
-              />
-            </div>
+            <dl className="grid grid-cols-3 divide-x divide-line rounded-box border border-line bg-surface">
+              <div className="flex min-w-0 flex-col gap-0.5 px-3 py-2.5 sm:px-4">
+                <dt className="label truncate text-xs text-muted">Paid sales</dt>
+                <dd className="text-base font-semibold text-ok">
+                  {countLabel(paidLive.length, "sale")}
+                </dd>
+              </div>
+              <div className="flex min-w-0 flex-col gap-0.5 px-3 py-2.5 sm:px-4">
+                <dt className="label truncate text-xs text-muted">Unpaid sales</dt>
+                <dd
+                  className={`text-base font-semibold ${
+                    unpaidLive.length > 0 ? "text-danger" : "text-ink"
+                  }`}
+                >
+                  {countLabel(unpaidLive.length, "sale")}
+                </dd>
+              </div>
+              <div className="flex min-w-0 flex-col gap-0.5 px-3 py-2.5 sm:px-4">
+                <dt className="label truncate text-xs text-muted">Average sale</dt>
+                <dd className="text-base font-semibold">
+                  {formatPeso(averageCents)}
+                </dd>
+              </div>
+            </dl>
           </div>
         ) : summaryQuery.isLoading ? (
-          <p className="text-muted">Loading today&apos;s summary…</p>
+          <p className="text-sm text-muted" aria-busy="true">
+            Loading today&apos;s summary…
+          </p>
         ) : (
-          <p className="text-muted">Could not load today&apos;s summary.</p>
+          <p role="alert" className="text-sm text-danger">
+            Could not load today&apos;s summary.
+          </p>
         )}
         {actionError !== "" ? (
-          <p role="alert" className="text-base">
+          <p
+            role="alert"
+            className="rounded-box bg-danger-tint px-4 py-3 text-sm text-danger"
+          >
             {actionError}
           </p>
         ) : null}
         {todaySalesQuery.isLoading ? (
-          <p className="text-muted">Loading today&apos;s sales…</p>
+          <p className="text-sm text-muted" aria-busy="true">
+            Loading today&apos;s sales…
+          </p>
         ) : todaySalesQuery.isError ? (
-          <div className="flex flex-col items-start gap-4">
-            <p role="alert" className="text-lg">
+          <div className="flex flex-col items-start gap-3">
+            <p role="alert" className="text-base text-danger">
               Could not load today&apos;s sales.
             </p>
             <Button
@@ -215,18 +250,20 @@ export default function TodayPage() {
                 void todaySalesQuery.refetch();
               }}
             >
-              Retry
+              Try again
             </Button>
           </div>
         ) : (
           <>
-            <section aria-label="Unpaid today" className="flex flex-col gap-4">
-              <h2 className="flex items-center gap-3 text-2xl font-semibold">
+            <section aria-label="Unpaid today" className="flex flex-col gap-3">
+              <h2 className="flex items-center gap-2 text-xl font-semibold">
                 Unpaid
-                <Badge tone="danger">{unpaid.length}</Badge>
+                <Badge tone={unpaidCount > 0 ? "danger" : "neutral"}>
+                  {unpaidCount}
+                </Badge>
               </h2>
-              {unpaid.length === 0 ? (
-                <EmptyState message="No unpaid sales — every tab is settled." />
+              {unpaidCount === 0 ? (
+                <EmptyState message="No unpaid sales. Every tab is settled." />
               ) : (
                 <SalesTable
                   rows={unpaid}
@@ -234,29 +271,33 @@ export default function TodayPage() {
                   rowNote={noteFor}
                   renderActions={actions}
                   onRowClick={(row) => setSelectedSaleId(row.id)}
+                  phoneDate={false}
                 />
               )}
             </section>
-            <section aria-label="Paid today" className="flex flex-col gap-4">
-              <h2 className="text-2xl font-semibold">Paid today</h2>
-              {paid.length === 0 ? (
-                <EmptyState message="No paid sales yet — settle an order on the POS to see it here." />
-              ) : (
-                <>
-                  <SalesTable
-                    rows={paid}
-                    label="Paid today sales"
-                    rowNote={noteFor}
-                    renderActions={actions}
-                    onRowClick={(row) => setSelectedSaleId(row.id)}
-                  />
-                  <p className="text-lg">
+            <section aria-label="Paid today" className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <h2 className="text-xl font-semibold">Paid today</h2>
+                {paid.length > 0 ? (
+                  <p className="text-sm text-muted">
                     Paid total{" "}
-                    <span className="font-semibold text-accent">
+                    <span className="figure text-lg text-ink">
                       {formatPeso(paidTotal)}
                     </span>
                   </p>
-                </>
+                ) : null}
+              </div>
+              {paid.length === 0 ? (
+                <EmptyState message="No paid sales yet. Settle an order on the POS to see it here." />
+              ) : (
+                <SalesTable
+                  rows={paid}
+                  label="Paid today sales"
+                  rowNote={noteFor}
+                  renderActions={actions}
+                  onRowClick={(row) => setSelectedSaleId(row.id)}
+                  phoneDate={false}
+                />
               )}
             </section>
           </>

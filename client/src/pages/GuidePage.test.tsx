@@ -338,13 +338,18 @@ describe("GuidePage toolbar and category rows (Task 22, Task 3)", () => {
     ).toBe("true");
   });
 
-  it("shows the Solace · Guide label in an Add row", async () => {
+  it("shows the page header and an Add recipe action in the toolbar", async () => {
     stubFetch();
     renderGuide();
     await screen.findByRole("button", { name: "Spanish Latte" });
 
-    expect(screen.getByText("Solace · Guide")).toBeDefined();
-    expect(screen.getByRole("button", { name: "Add" })).toBeDefined();
+    expect(screen.getByRole("heading", { name: "Barista guide" })).toBeDefined();
+    expect(screen.queryByText("Solace · Guide")).toBeNull();
+    const add = screen.getByRole("button", { name: "Add recipe" });
+    const toolbar = screen
+      .getByRole("group", { name: "Category filter" })
+      .closest("section") as HTMLElement;
+    expect(toolbar.contains(add)).toBe(true);
   });
 
   it("groups recipe rows under sorted category boxes", async () => {
@@ -439,7 +444,7 @@ describe("GuidePage add edit delete (Task 8)", () => {
     renderGuide();
     await screen.findByRole("button", { name: "Spanish Latte" });
 
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add recipe" }));
     await screen.findByRole("dialog", { name: "Add recipe" });
 
     const picker = screen.getByLabelText("Drink") as HTMLSelectElement;
@@ -453,7 +458,7 @@ describe("GuidePage add edit delete (Task 8)", () => {
     stubFetch();
     renderGuide();
     await screen.findByRole("button", { name: "Spanish Latte" });
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add recipe" }));
     await screen.findByLabelText("Steps");
 
     expect(screen.getByLabelText("Steps").tagName).toBe("TEXTAREA");
@@ -472,7 +477,7 @@ describe("GuidePage add edit delete (Task 8)", () => {
     stubFetch();
     renderGuide();
     await screen.findByRole("button", { name: "Spanish Latte" });
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add recipe" }));
     await screen.findByLabelText("Ingredient 1");
 
     const unit = screen.getByLabelText("Unit 1") as HTMLSelectElement;
@@ -491,7 +496,7 @@ describe("GuidePage add edit delete (Task 8)", () => {
     stubFetch();
     renderGuide();
     await screen.findByRole("button", { name: "Spanish Latte" });
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add recipe" }));
     await screen.findByLabelText("Ingredient 1");
 
     const row = screen.getByLabelText("Ingredient 1").closest("label")
@@ -510,7 +515,7 @@ describe("GuidePage add edit delete (Task 8)", () => {
     stubFetch();
     renderGuide();
     await screen.findByRole("button", { name: "Spanish Latte" });
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add recipe" }));
     await screen.findByLabelText("Drink");
 
     fireEvent.change(screen.getByLabelText("Drink"), { target: { value: "14" } });
@@ -551,7 +556,7 @@ describe("GuidePage add edit delete (Task 8)", () => {
     stubFetch();
     renderGuide();
     await screen.findByRole("button", { name: "Spanish Latte" });
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add recipe" }));
     await screen.findByLabelText("Drink");
 
     fireEvent.submit(
@@ -567,7 +572,7 @@ describe("GuidePage add edit delete (Task 8)", () => {
     stubFetch();
     renderGuide();
     await screen.findByRole("button", { name: "Spanish Latte" });
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add recipe" }));
     await screen.findByLabelText("Drink");
 
     fireEvent.change(screen.getByLabelText("Steps"), {
@@ -604,7 +609,7 @@ describe("GuidePage add edit delete (Task 8)", () => {
     }) as typeof fetch;
     renderGuide();
     await screen.findByRole("button", { name: "Spanish Latte" });
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add recipe" }));
     await screen.findByLabelText("Drink");
 
     fireEvent.change(screen.getByLabelText("Steps"), {
@@ -730,7 +735,7 @@ describe("GuidePage dialogs on the Dialog primitive (Task 22)", () => {
     stubFetch();
     renderGuide();
     await screen.findByRole("button", { name: "Spanish Latte" });
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add recipe" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Add recipe" });
     expect(dialog.contains(document.activeElement)).toBe(true);

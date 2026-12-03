@@ -37,10 +37,10 @@ describe("Button", () => {
     expect(button.getAttribute("aria-busy")).toBe("true");
   });
 
-  it("uses the touch target size for lg", () => {
+  it("uses the larger touch target for lg", () => {
     render(<Button size="lg">Pay</Button>);
     expect(screen.getByRole("button", { name: "Pay" }).className).toContain(
-      "min-h-11",
+      "min-h-12",
     );
   });
 
@@ -89,12 +89,13 @@ describe("PageFrame", () => {
     for (const cls of [
       "mx-auto",
       "max-w-6xl",
-      "gap-8",
-      "sm:gap-10",
+      "gap-6",
+      "sm:gap-8",
       "px-4",
-      "py-8",
+      "py-6",
       "sm:px-6",
-      "sm:py-12",
+      "sm:py-10",
+      "lg:px-10",
     ]) {
       expect(frame.className).toContain(cls);
     }

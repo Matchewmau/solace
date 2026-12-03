@@ -669,7 +669,7 @@ describe("POS paid flow with history", () => {
     ).toBeDefined();
   });
 
-  it("finalize posts paid 0 and the finalized order shows UNPAID in red", async () => {
+  it("finalize posts paid 0 and the finalized order shows an Unpaid badge in red", async () => {
     let payload: unknown;
     globalThis.fetch = vi.fn(
       menuFetch(async (u, init) => {
@@ -688,10 +688,10 @@ describe("POS paid flow with history", () => {
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
 
     await waitFor(() => {
-      expect(screen.getByText("UNPAID")).toBeDefined();
+      expect(screen.getByText("Unpaid")).toBeDefined();
     });
     expect(payload).toMatchObject({ paid: 0 });
-    const badge = screen.getByText("UNPAID");
+    const badge = screen.getByText("Unpaid");
     expect(badge.className).toContain("text-danger");
     // Order details carry the UTC date.
     expect(screen.getAllByText(new RegExp(today)).length).toBeGreaterThan(0);
@@ -735,7 +735,7 @@ describe("POS paid flow with history", () => {
     fireEvent.click(screen.getByRole("button", { name: /Cortado/ }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => {
-      expect(screen.getByText("UNPAID")).toBeDefined();
+      expect(screen.getByText("Unpaid")).toBeDefined();
     });
 
     // Locked receipt has no steppers — Edit reopens to stage changes.
@@ -804,7 +804,7 @@ describe("POS paid flow with history", () => {
     fireEvent.click(screen.getByRole("button", { name: /Cortado/ }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => {
-      expect(screen.getByText("UNPAID")).toBeDefined();
+      expect(screen.getByText("Unpaid")).toBeDefined();
     });
     expect(screen.getByText("Cash")).toBeDefined();
 
@@ -831,7 +831,7 @@ describe("POS paid flow with history", () => {
       expect(screen.getByText("Sale complete")).toBeDefined();
     });
     expect(screen.getByText("GCash")).toBeDefined();
-    expect(screen.getByText("UNPAID")).toBeDefined();
+    expect(screen.getByText("Unpaid")).toBeDefined();
   });
 
   it("GCash Pay PATCHes paid 1 with no received amount and closes the tab after the delay", async () => {
@@ -884,7 +884,7 @@ describe("POS paid flow with history", () => {
     fireEvent.click(screen.getByRole("button", { name: "GCash" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => {
-      expect(screen.getByText("UNPAID")).toBeDefined();
+      expect(screen.getByText("Unpaid")).toBeDefined();
     });
 
     // GCash skips the change calculator — Pay settles directly, no sheet.
@@ -910,7 +910,7 @@ describe("POS paid flow with history", () => {
     expect(screen.queryByRole("button", { name: /Void sale/ })).toBeNull();
   });
 
-  it("Details Mark unpaid PATCHes paid 0 and keeps the tab open with UNPAID", async () => {
+  it("Details Mark unpaid PATCHes paid 0 and keeps the tab open with Unpaid", async () => {
     // A paid holding tab (e.g. reopened from Today) settles back to unpaid
     // via the Order Details button — the tab stays, lines stay editable.
     useOrders.setState({
@@ -965,15 +965,15 @@ describe("POS paid flow with history", () => {
     renderPos();
     await screen.findByText("Cortado");
 
-    expect(screen.getByText("PAID")).toBeDefined();
+    expect(screen.getByText("Paid")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Mark unpaid" }));
 
     await waitFor(() => {
       expect(patches).toEqual([{ paid: 0 }]);
     });
-    // Receipt stays open on the same tab, now UNPAID, with Edit available.
+    // Receipt stays open on the same tab, now Unpaid, with Edit available.
     await waitFor(() => {
-      expect(screen.getByText("UNPAID")).toBeDefined();
+      expect(screen.getByText("Unpaid")).toBeDefined();
     });
     expect(screen.getByRole("button", { name: "Edit" })).toBeDefined();
     expect(screen.queryByRole("button", { name: /Mark sale/ })).toBeNull();
@@ -1009,7 +1009,7 @@ describe("POS paid flow with history", () => {
     globalThis.fetch = vi.fn(menuFetch()) as typeof fetch;
     const first = renderPos();
     await screen.findByText("Sale complete");
-    expect(screen.getByText("PAID")).toBeDefined();
+    expect(screen.getByText("Paid")).toBeDefined();
     expect(
       (screen.getByRole("button", { name: "Edit" }) as HTMLButtonElement)
         .disabled,
@@ -1022,7 +1022,7 @@ describe("POS paid flow with history", () => {
     globalThis.fetch = vi.fn(menuFetch()) as typeof fetch;
     renderPos();
     await screen.findByText("Sale complete");
-    expect(screen.getByText("UNPAID")).toBeDefined();
+    expect(screen.getByText("Unpaid")).toBeDefined();
     expect(
       (screen.getByRole("button", { name: "Edit" }) as HTMLButtonElement)
         .disabled,
@@ -1105,7 +1105,7 @@ describe("POS cash change calculator flow", () => {
 
     renderPos();
     await screen.findByText("Sale complete");
-    expect(screen.getByText("PAID")).toBeDefined();
+    expect(screen.getByText("Paid")).toBeDefined();
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
@@ -1132,7 +1132,7 @@ describe("POS cash change calculator flow", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pay ₱140.00" }));
 
     const dialog = screen.getByRole("dialog", { name: "Pay ₱140.00" });
-    expect(within(dialog).getByText("short ₱140.00")).toBeDefined();
+    expect(within(dialog).getByText("Short ₱140.00")).toBeDefined();
   });
 
   it("confirming cash posts the received amount, glows the tab, then closes it", async () => {
@@ -1255,8 +1255,8 @@ describe("POS theme lock", () => {
   // Verbatim token hexes (paper #faf8f4, ink #141210, accent #8a5a2b,
   // muted #6f6a61) are asserted in client/src/App.test.tsx:14-21 against
   // client/src/brand.ts — not duplicated here. These tests lock how the
-  // POS shell *applies* those tokens. UNPAID red is already locked by
-  // "finalize posts paid 0 and the finalized order shows UNPAID in red".
+  // POS shell *applies* those tokens. The Unpaid badge is already locked by
+  // "finalize posts paid 0 and the finalized order shows an Unpaid badge in red".
   it("shell uses paper/ink, rail selection is an ink ring", async () => {
     globalThis.fetch = vi.fn(menuFetch()) as typeof fetch;
 
@@ -1322,14 +1322,15 @@ describe("POS theme lock", () => {
       expect(screen.getByText("Sale complete")).toBeDefined();
     });
 
-    // Destructive-action lock: Delete is explicitly red-bordered red
-    // text; Edit stays ink-outline.
+    // Destructive-action lock: Delete is danger-bordered danger text
+    // (token colors, never a hard-coded red); Edit stays a neutral outline.
     const del = screen.getByRole("button", { name: "Delete" }).className;
-    expect(del).toContain("border-red-600");
-    expect(del).toContain("text-red-600");
+    expect(del).toContain("border-danger");
+    expect(del).toContain("text-danger");
+    expect(del).not.toContain("red-");
     expect(
       screen.getByRole("button", { name: "Edit" }).className,
-    ).not.toContain("red");
+    ).not.toContain("danger");
   });
 });
 
@@ -1519,7 +1520,7 @@ describe("POS order rail status, labels, and day cue", () => {
     expect(open.className).toContain("ring-ink");
   });
 
-  it("shows an unpaid done tab loudly in red with the server total", async () => {
+  it("shows an unpaid done tab in the danger tint with the server total", async () => {
     globalThis.fetch = vi.fn(
       menuFetch(async (u, init) => {
         if (u === "/api/sales") {
@@ -1546,8 +1547,9 @@ describe("POS order rail status, labels, and day cue", () => {
 
     const tab = screen.getByRole("tab", { name: /Order #1 \(2\)/ });
     expect(tab.textContent).toBe("Order #1 (2) Unpaid · ₱140");
-    expect(tab.className).toContain("bg-danger");
-    expect(tab.className).toContain("text-paper");
+    // Danger tint, not a solid red block.
+    expect(tab.className).toContain("bg-danger-tint");
+    expect(tab.className).not.toContain("text-paper");
     expect(tab.className).toContain("ring-2");
   });
 
@@ -1678,7 +1680,7 @@ describe("POS phone register layout", () => {
 
     // The order column only appears beside the inline cart at lg+.
     const rail = screen.getByRole("complementary", { name: "Order rail" });
-    expect(rail.className).toContain("lg:flex");
+    expect(rail.className).toContain("xl:flex");
     expect(rail.className).not.toContain("md:flex");
   });
 
@@ -1711,15 +1713,20 @@ describe("POS phone register layout", () => {
     // 44 px touch target on the cart bar, sitting above the phone nav.
     expect(bar.className).toContain("min-h-11");
     expect(bar.className).toContain("bottom-[var(--bottom-nav-height)]");
-    expect(bar.className).toContain("md:left-52");
+    // Clears the 80 px tablet icon rail at md+.
+    expect(bar.className).toContain("md:left-[calc(5rem+0.75rem)]");
+    // Ink action bar with the total as a display figure.
+    expect(bar.className).toContain("bg-ink");
+    expect(bar.className).toContain("text-paper");
+    expect(within(bar).getByText("₱70").className).toContain("figure");
 
     fireEvent.click(bar);
     const dialog = screen.getByRole("dialog", { name: "Your order" });
     expect(screen.getByTestId("cart-backdrop").className).toContain("z-50");
-    // 44 px touch target on Done.
+    // At least a 44 px touch target on Done (lg button is 48 px).
     expect(
       within(dialog).getByRole("button", { name: "Done" }).className,
-    ).toContain("min-h-11");
+    ).toMatch(/(^|\s)min-h-1[12](\s|$)/);
     // The cart renders once — inside the sheet, never inline too.
     expect(screen.getAllByRole("region", { name: "Cart" })).toHaveLength(1);
     expect(within(dialog).getByRole("region", { name: "Cart" })).toBeDefined();
@@ -1793,13 +1800,13 @@ describe("POS phone register layout", () => {
     await screen.findByText("Cortado");
 
     expect(screen.getByRole("tablist", { name: "Orders" })).toBeDefined();
-    // Both tablists exist in jsdom; `lg:flex` hides the rail and `lg:hidden`
+    // Both tablists exist in jsdom; `xl:flex` hides the rail and `xl:hidden`
     // shows the chips at tablet widths.
     const chips = screen.getByRole("tablist", { name: "Order chips" });
     expect(chips).toBeDefined();
-    expect(chips.parentElement?.className).toContain("lg:hidden");
+    expect(chips.parentElement?.className).toContain("xl:hidden");
     const rail = screen.getByRole("complementary", { name: "Order rail" });
-    expect(rail.className).toContain("lg:flex");
+    expect(rail.className).toContain("xl:flex");
 
     fireEvent.click(menuTile(/Cortado/));
     fireEvent.click(screen.getByRole("button", { name: /View order/ }));

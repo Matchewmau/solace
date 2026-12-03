@@ -60,8 +60,9 @@ describe("SaleDetailDialog", () => {
     const { onClose } = renderDialog();
     const dialog = await screen.findByRole("dialog", { name: "Sale #42" });
 
-    expect(await within(dialog).findByText("Solace · Sale")).toBeDefined();
+    // The redundant "Solace · Sale" kicker is gone; the title names the sale.
     expect(await within(dialog).findByText("2026-10-12 · 14:35")).toBeDefined();
+    expect(within(dialog).queryByText("Solace · Sale")).toBeNull();
     expect(
       within(dialog).getAllByRole("heading", { name: "Sale #42" }),
     ).toHaveLength(1);
@@ -99,6 +100,6 @@ describe("SaleDetailDialog", () => {
       "textContent",
       "sale not found",
     );
-    expect(within(dialog).getByRole("button", { name: "Retry" })).toBeDefined();
+    expect(within(dialog).getByRole("button", { name: "Try again" })).toBeDefined();
   });
 });

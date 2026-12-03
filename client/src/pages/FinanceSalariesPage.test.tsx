@@ -113,7 +113,7 @@ describe("FinanceSalariesPage", () => {
     renderPage();
     await screen.findByText("Ana");
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Add salary" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add salary" }));
     const dialog = screen.getByRole("dialog", { name: "Add salary" });
     const form = within(dialog).getByLabelText(
       "Add salary form",
@@ -163,7 +163,7 @@ describe("FinanceSalariesPage", () => {
     renderPage();
     await screen.findByText("Ana");
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Add salary" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add salary" }));
     const dialog = screen.getByRole("dialog", { name: "Add salary" });
     for (const label of ["Name", "Amount (₱)", "Note (optional)"]) {
       expect(within(dialog).getByText(label)).toBeDefined();

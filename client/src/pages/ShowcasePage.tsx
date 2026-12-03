@@ -6,8 +6,7 @@ import {
   type ComponentType,
   type ReactNode,
 } from "react";
-import { Reveal } from "../components/motion";
-import { PageFrame } from "../components/ui";
+import { PageFrame, PageHeader } from "../components/ui";
 
 /**
  * /showcase — isolated 3D showcase. Static brand hero always renders
@@ -37,14 +36,10 @@ export function isWebGLAvailable(): boolean {
 /** Static brand hero — real content, shown on every path. */
 export function ShowcaseHero() {
   return (
-    <div className="flex flex-col gap-3">
-      <p className="label text-xs text-muted">Solace &middot; Showcase</p>
-      <h1 className="page-title">Showcase</h1>
-      <p className="text-sm text-muted">
-        Warm espresso, quiet room — a slow-turning mark in brand ink and
-        accent.
-      </p>
-    </div>
+    <PageHeader
+      title="Showcase"
+      description="Warm espresso, quiet room. A slow-turning mark in brand ink and accent."
+    />
   );
 }
 
@@ -53,16 +48,18 @@ export function ShowcaseFallback() {
   return (
     <div
       aria-label="3D showcase fallback"
-      className="flex flex-col gap-4 border border-ink/20 p-8"
+      className="flex flex-col gap-4 rounded-[var(--radius-panel)] border border-line bg-surface p-4 sm:p-5"
     >
       <div
         aria-hidden="true"
-        className="flex h-40 items-center justify-center bg-ink text-paper"
+        className="flex h-40 items-center justify-center rounded-box bg-ink text-paper sm:h-56"
       >
-        <span className="text-5xl font-semibold">S</span>
+        <span className="font-display text-6xl font-semibold">
+          S
+        </span>
       </div>
-      <p className="text-base">
-        Solace in still form — the turning mark needs WebGL, but the coffee
+      <p className="text-sm text-muted">
+        Solace in still form. The turning mark needs WebGL, but the coffee
         doesn&apos;t.
       </p>
     </div>
@@ -97,9 +94,7 @@ export default function ShowcasePage({
   return (
     <main className="min-h-screen bg-paper text-ink">
       <PageFrame>
-        <Reveal className="flex flex-col gap-3">
-          <ShowcaseHero />
-        </Reveal>
+        <ShowcaseHero />
         {webgl ? (
           <ShowcaseErrorBoundary>
             <Suspense fallback={<ShowcaseFallback />}>

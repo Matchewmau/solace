@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -18,15 +18,240 @@ import DataTable, { type Column } from "../components/DataTable";
 import { Dialog } from "../components/Dialog";
 import { Field } from "../components/Field";
 import { UnitSelect } from "../components/UnitSelect";
-import { Badge, Box, Button, PageFrame, StatChip } from "../components/ui";
+import { TABLE_PANEL_MD } from "../components/tableStyles";
+import {
+  Badge,
+  Box,
+  Button,
+  PageFrame,
+  PageHeader,
+  SegmentedControl,
+  StatChip,
+} from "../components/ui";
 
 function LoadingSkeleton() {
   return (
-    <div className="flex flex-col gap-5" aria-busy="true" aria-label="Loading inventory">
+    <div className="flex flex-col gap-3" aria-busy="true" aria-label="Loading inventory">
       {[0, 1, 2].map((row) => (
-        <div key={row} className="h-5 w-full bg-ink/10" />
+        <div key={row} className="h-14 w-full rounded-box bg-ink/[0.06]" />
       ))}
     </div>
+  );
+}
+
+/** Three-dot glyph for the row "More" menu button (decorative). */
+function MoreGlyph() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" className="h-4 w-4" fill="currentColor">
+      <circle cx="3" cy="8" r="1.4" />
+      <circle cx="8" cy="8" r="1.4" />
+      <circle cx="13" cy="8" r="1.4" />
+    </svg>
+  );
+}
+
+/** Plus glyph for the Add item button (decorative). */
+function PlusGlyph() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      className="h-4 w-4"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+    >
+      <path d="M8 3v10M3 8h10" />
+    </svg>
+  );
+}
+
+type MenuEntry =
+  | { kind: "button"; label: string; ariaLabel: string; onSelect: () => void; danger?: boolean }
+  | { kind: "link"; label: string; ariaLabel: string; to: string };
+
+const MENU_ITEM =
+  "flex min-h-11 w-full items-center rounded-[8px] px-3 text-left text-sm font-medium outline-none hover:bg-ink/[0.05] focus-visible:bg-ink/[0.05]";
+
+/**
+ * Compact per-row overflow menu (menu button pattern): aria-haspopup /
+ * aria-expanded on the trigger, role="menu" with arrow-key, Home/End
+ * navigation; Escape or an outside press closes it. Pure CSS/React — this
+ * page is on the eager chunk, so no motion library.
+ */
+function MoreMenu({ itemName, entries }: { itemName: string; entries: MenuEntry[] }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    menuRef.current
+      ?.querySelector<HTMLElement>('[role="menuitem"]')
+      ?.focus();
+    function onPointerDown(event: Event) {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("mousedown", onPointerDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("mousedown", onPointerDown);
+    };
+  }, [open]);
+
+  function closeAndRefocus() {
+    setOpen(false);
+    buttonRef.current?.focus();
+  }
+
+  function onMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [],
+    );
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    const focusAt = (next: number) =>
+      items[(next + items.length) % items.length]?.focus();
+    switch (event.key) {
+      case "Escape":
+        event.preventDefault();
+        event.stopPropagation();
+        closeAndRefocus();
+        break;
+      case "ArrowDown":
+        event.preventDefault();
+        focusAt(index + 1);
+        break;
+      case "ArrowUp":
+        event.preventDefault();
+        focusAt(index - 1);
+        break;
+      case "Home":
+        event.preventDefault();
+        focusAt(0);
+        break;
+      case "End":
+        event.preventDefault();
+        focusAt(items.length - 1);
+        break;
+      case "Tab":
+        setOpen(false);
+        break;
+    }
+  }
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-label={`More actions for ${itemName}`}
+        onClick={() => setOpen((value) => !value)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" && !open) {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
+        className={`press inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-box border px-3 text-sm font-semibold ${
+          open
+            ? "border-ink/45 bg-ink/[0.04]"
+            : "border-ink/15 bg-surface hover:border-ink/45 hover:bg-ink/[0.03]"
+        }`}
+      >
+        <MoreGlyph />
+        <span>More</span>
+      </button>
+      {open ? (
+        <div
+          ref={menuRef}
+          id={menuId}
+          role="menu"
+          aria-label={`More actions for ${itemName}`}
+          onKeyDown={onMenuKeyDown}
+          className="absolute right-0 top-full z-30 mt-1 flex w-48 flex-col gap-0.5 rounded-box border border-line bg-surface p-1 text-left shadow-float"
+        >
+          {entries.map((entry) =>
+            entry.kind === "link" ? (
+              <Link
+                key={entry.label}
+                role="menuitem"
+                tabIndex={-1}
+                to={entry.to}
+                aria-label={entry.ariaLabel}
+                onClick={() => setOpen(false)}
+                className={`${MENU_ITEM} text-ink`}
+              >
+                {entry.label}
+              </Link>
+            ) : (
+              <button
+                key={entry.label}
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                aria-label={entry.ariaLabel}
+                onClick={() => {
+                  setOpen(false);
+                  entry.onSelect();
+                }}
+                className={`${MENU_ITEM} ${
+                  entry.danger ? "mt-0.5 border-t border-line text-danger" : "text-ink"
+                }`}
+              >
+                {entry.label}
+              </button>
+            ),
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Inline delete confirmation; focuses the confirm button when it appears. */
+function DeleteConfirm({
+  itemName,
+  pending,
+  onConfirm,
+  onCancel,
+}: {
+  itemName: string;
+  pending: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, []);
+  return (
+    <span ref={ref} className="flex flex-wrap items-center gap-2 max-md:w-full">
+      <span className="text-sm text-danger max-md:w-full">Delete {itemName}?</span>
+      <Button
+        variant="danger"
+        disabled={pending}
+        ariaLabel={`Confirm delete ${itemName}`}
+        onClick={onConfirm}
+        className="max-md:flex-1"
+      >
+        Delete
+      </Button>
+      <Button
+        variant="outline"
+        ariaLabel={`Cancel delete ${itemName}`}
+        onClick={onCancel}
+        className="max-md:flex-1"
+      >
+        Keep
+      </Button>
+    </span>
   );
 }
 
@@ -182,7 +407,7 @@ function MovementDialog({
           </Button>
         </div>
         {error ? (
-          <p role="alert" className="text-sm text-accent">
+          <p role="alert" className="text-sm text-danger">
             {error}
           </p>
         ) : null}
@@ -295,7 +520,7 @@ function EditDialog({ item, pending, error, onClose, onSave }: EditDialogProps) 
           </Button>
         </div>
         {error ? (
-          <p role="alert" className="text-sm text-accent">
+          <p role="alert" className="text-sm text-danger">
             {error}
           </p>
         ) : null}
@@ -407,7 +632,7 @@ function AddItemDialog({ pending, error, onClose, onAdd }: AddItemDialogProps) {
           </Button>
         </div>
         {error ? (
-          <p role="alert" className="text-sm text-accent">
+          <p role="alert" className="text-sm text-danger">
             {error}
           </p>
         ) : null}
@@ -416,9 +641,12 @@ function AddItemDialog({ pending, error, onClose, onAdd }: AddItemDialogProps) {
   );
 }
 
+type StockFilter = "all" | "low";
+
 export default function InventoryPage() {
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<StockFilter>("all");
   const [movementItem, setMovementItem] = useState<StockItem | null>(null);
   const [movementReason, setMovementReason] =
     useState<MovementReason>("delivery");
@@ -514,62 +742,118 @@ export default function InventoryPage() {
     0,
   );
   const needle = query.trim().toLowerCase();
-  const visibleItems =
-    needle === ""
-      ? items
-      : items.filter((item) => item.name.toLowerCase().includes(needle));
+  const matching = items.filter(
+    (item) =>
+      (needle === "" || item.name.toLowerCase().includes(needle)) &&
+      (filter === "all" || isLowStock(item)),
+  );
+  // Low items float to the top; otherwise the server order is kept.
+  const visibleItems = [...matching].sort(
+    (a, b) => Number(isLowStock(b)) - Number(isLowStock(a)),
+  );
 
+  function openMovement(item: StockItem, reason: MovementReason) {
+    setMoveError(null);
+    setMovementReason(reason);
+    setMovementItem(item);
+  }
+
+  /*
+   * Phone card (below md), a three-column grid:
+   *   Name ........................ 45  ml
+   *   [In stock]                ₱112.50
+   *   [Add] [Use] [More]
+   */
   const columns: Column<StockItem>[] = [
-    { key: "item", label: "Item", render: (item) => item.name },
+    {
+      key: "item",
+      label: "Item",
+      render: (item) => item.name,
+      className: "font-semibold",
+      cardClassName: "max-md:col-start-1 max-md:row-start-1 max-md:min-w-0",
+    },
     {
       key: "unit",
       label: "Unit",
       render: (item) => canonicalUnit(item.unit),
+      className: "text-muted",
+      cardClassName:
+        "max-md:col-start-3 max-md:row-start-1 max-md:text-sm",
     },
-    { key: "qty", label: "Qty", align: "right", render: (item) => item.qty },
+    {
+      key: "qty",
+      label: "Qty",
+      align: "right",
+      render: (item) => item.qty,
+      className: "font-semibold",
+      cardClassName: "max-md:col-start-2 max-md:row-start-1 max-md:text-right",
+    },
     {
       key: "threshold",
-      label: "Threshold",
+      label: "Low at",
       align: "right",
       render: (item) => item.low_threshold,
+      className: "text-muted",
     },
     {
       key: "unit_price",
       label: "Unit price",
       align: "right",
       render: (item) => formatPeso(item.price_cents),
+      className: "text-muted",
     },
     {
       key: "value",
       label: "Value",
       align: "right",
       render: (item) => formatPeso(Math.round(item.qty * item.price_cents)),
+      cardClassName:
+        "max-md:col-start-2 max-md:col-span-2 max-md:row-start-2 max-md:text-right max-md:text-sm max-md:text-muted",
     },
     {
       key: "status",
       label: "Status",
       render: (item) =>
         isLowStock(item) ? (
-          <Badge tone="danger">Low</Badge>
+          <Badge tone="danger">Low stock</Badge>
         ) : (
-          <Badge tone="neutral">OK</Badge>
+          <Badge tone="ok">In stock</Badge>
         ),
+      cardClassName: "max-md:col-start-1 max-md:row-start-2",
     },
   ];
+
+  const emptyMessage =
+    items.length === 0
+      ? "No stock items yet"
+      : filter === "low" && needle === ""
+        ? "Nothing is running low."
+        : "No items match your search.";
 
   return (
     <main className="min-h-screen bg-paper text-ink">
       <PageFrame>
-        <header className="flex flex-col gap-3">
-          <p className="label text-xs text-muted">Cafe</p>
-          <h1 className="page-title">Inventory</h1>
-          <p className="text-sm text-muted">Stock counts and movements.</p>
-        </header>
+        <PageHeader
+          title="Inventory"
+          description="Stock counts and movements. Low items are listed first."
+          actions={
+            <Button
+              variant="primary"
+              onClick={() => {
+                setAddError(null);
+                setAddOpen(true);
+              }}
+            >
+              <PlusGlyph />
+              Add item
+            </Button>
+          }
+        />
         {itemsQuery.isLoading ? (
           <LoadingSkeleton />
         ) : itemsQuery.isError ? (
-          <div className="flex flex-col items-start gap-4 py-16">
-            <p role="alert" className="text-lg">
+          <div className="flex flex-col items-start gap-3 py-12">
+            <p role="alert" className="text-base text-danger">
               Could not load inventory.
             </p>
             <Button
@@ -578,139 +862,137 @@ export default function InventoryPage() {
                 void itemsQuery.refetch();
               }}
             >
-              Retry
+              Try again
             </Button>
           </div>
         ) : (
-          <div className="flex flex-col gap-6">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <StatChip label="Total value" value={formatPeso(totalValueCents)} />
+          <div className="flex flex-col gap-4 sm:gap-6">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
+              <div className="col-span-2 sm:col-span-1 [&>div]:h-full">
+                <StatChip label="Total value" value={formatPeso(totalValueCents)} />
+              </div>
               <StatChip
-                label="Low stock"
+                label="Running low"
                 value={lowCount}
                 tone={lowCount > 0 ? "danger" : "default"}
               />
               <StatChip label="Items" value={items.length} />
             </div>
-            <Box className="flex flex-wrap items-end gap-4">
-              <label className="flex flex-1 flex-col gap-2">
-                <span className="label text-xs text-muted">Search stock</span>
-                <input
-                  type="search"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Search stock…"
-                  aria-label="Search stock"
-                  className="field"
+            <Box>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                <label className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <span className="label text-sm text-muted">Search stock</span>
+                  <input
+                    type="search"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="Search by name"
+                    aria-label="Search stock"
+                    className="field w-full"
+                  />
+                </label>
+                <SegmentedControl
+                  ariaLabel="Show items"
+                  options={[
+                    { value: "all", label: "All items" },
+                    {
+                      value: "low",
+                      label: lowCount > 0 ? `Low stock (${lowCount})` : "Low stock",
+                    },
+                  ]}
+                  selected={filter}
+                  onChange={setFilter}
                 />
-              </label>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  setAddError(null);
-                  setAddOpen(true);
-                }}
-              >
-                + Add item
-              </Button>
+              </div>
             </Box>
-            <DataTable
-              label="Stock"
-              columns={columns}
-              rows={visibleItems}
-              rowKey={(item) => item.id}
-              emptyMessage={
-                items.length === 0
-                  ? "No stock items yet"
-                  : "No items match your search."
-              }
-              renderActions={(item) => (
-                <>
-                  <Button
-                    variant="outline"
-                    ariaLabel={`Add ${item.name}`}
-                    onClick={() => {
-                      setMoveError(null);
-                      setMovementReason("delivery");
-                      setMovementItem(item);
-                    }}
-                  >
-                    Add
-                  </Button>
-                  <Button
-                    variant="outline"
-                    ariaLabel={`Use ${item.name}`}
-                    onClick={() => {
-                      setMoveError(null);
-                      setMovementReason("used");
-                      setMovementItem(item);
-                    }}
-                  >
-                    Use
-                  </Button>
-                  <Button
-                    variant="outline"
-                    ariaLabel={`Count ${item.name}`}
-                    onClick={() => {
-                      setMoveError(null);
-                      setMovementReason("adjustment");
-                      setMovementItem(item);
-                    }}
-                  >
-                    Count
-                  </Button>
-                  <Link
-                    to={`/inventory/history?item=${item.id}`}
-                    aria-label={`Show history for ${item.name}`}
-                    className="action-link gap-2"
-                  >
-                    History
-                  </Link>
-                  <Button
-                    variant="outline"
-                    ariaLabel={`Edit ${item.name}`}
-                    onClick={() => {
-                      setEditingItem(item);
-                      setEditError(null);
-                    }}
-                  >
-                    Edit
-                  </Button>
-                  {confirmingDeleteId === item.id ? (
+            <div className={TABLE_PANEL_MD}>
+              <DataTable
+                label="Stock"
+                columns={columns}
+                rows={visibleItems}
+                rowKey={(item) => item.id}
+                emptyMessage={emptyMessage}
+                rowClassName={(item) =>
+                  isLowStock(item)
+                    ? "bg-danger-tint max-md:border-danger/25"
+                    : "max-md:bg-surface"
+                }
+                card={{
+                  row: "max-md:mb-2 max-md:grid-cols-[minmax(0,1fr)_auto_auto] max-md:rounded-box max-md:border max-md:px-3 max-md:last:border-b",
+                  actions: "max-md:col-span-full max-md:row-start-3",
+                }}
+                renderActions={(item) =>
+                  confirmingDeleteId === item.id ? (
+                    <DeleteConfirm
+                      itemName={item.name}
+                      pending={deleteMutation.isPending}
+                      onConfirm={() => deleteMutation.mutate(item)}
+                      onCancel={() => setConfirmingDeleteId(null)}
+                    />
+                  ) : (
                     <>
                       <Button
-                        variant="danger"
-                        disabled={deleteMutation.isPending}
-                        ariaLabel={`Confirm delete ${item.name}`}
-                        onClick={() => deleteMutation.mutate(item)}
+                        variant="outline"
+                        ariaLabel={`Add ${item.name}`}
+                        onClick={() => openMovement(item, "delivery")}
+                        className="max-md:flex-1"
                       >
-                        Confirm delete
+                        Add
                       </Button>
                       <Button
                         variant="outline"
-                        ariaLabel={`Cancel delete ${item.name}`}
-                        onClick={() => setConfirmingDeleteId(null)}
+                        ariaLabel={`Use ${item.name}`}
+                        onClick={() => openMovement(item, "used")}
+                        className="max-md:flex-1"
                       >
-                        Cancel
+                        Use
                       </Button>
+                      <MoreMenu
+                        itemName={item.name}
+                        entries={[
+                          {
+                            kind: "button",
+                            label: "Count stock",
+                            ariaLabel: `Count ${item.name}`,
+                            onSelect: () => openMovement(item, "adjustment"),
+                          },
+                          {
+                            kind: "link",
+                            label: "History",
+                            ariaLabel: `Show history for ${item.name}`,
+                            to: `/inventory/history?item=${item.id}`,
+                          },
+                          {
+                            kind: "button",
+                            label: "Edit details",
+                            ariaLabel: `Edit ${item.name}`,
+                            onSelect: () => {
+                              setEditingItem(item);
+                              setEditError(null);
+                            },
+                          },
+                          {
+                            kind: "button",
+                            label: "Delete",
+                            ariaLabel: `Delete ${item.name}`,
+                            danger: true,
+                            onSelect: () => {
+                              setConfirmingDeleteId(item.id);
+                              setDeleteError(null);
+                            },
+                          },
+                        ]}
+                      />
                     </>
-                  ) : (
-                    <Button
-                      variant="outline"
-                      ariaLabel={`Delete ${item.name}`}
-                      onClick={() => {
-                        setConfirmingDeleteId(item.id);
-                        setDeleteError(null);
-                      }}
-                    >
-                      Delete
-                    </Button>
-                  )}
-                </>
-              )}
-            />
+                  )
+                }
+              />
+            </div>
             {deleteError ? (
-              <p role="alert" className="text-sm text-accent">
+              <p
+                role="alert"
+                className="rounded-box bg-danger-tint px-4 py-3 text-sm text-danger"
+              >
                 {deleteError.message}
               </p>
             ) : null}

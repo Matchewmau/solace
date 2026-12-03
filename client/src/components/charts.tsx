@@ -237,7 +237,7 @@ export function Bars({
               >
                 <span
                   data-label=""
-                  className="w-24 shrink-0 truncate text-muted"
+                  className="w-32 shrink-0 truncate text-ink sm:w-40"
                 >
                   {item.label}
                 </span>

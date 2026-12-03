@@ -111,7 +111,7 @@ describe("HistoryPage table", () => {
 
     expect(screen.getByText("Sales")).toBeDefined();
     expect(screen.getByText("₱120")).toBeDefined();
-    expect(screen.getByText("Paid / Unpaid")).toBeDefined();
+    expect(screen.getByText("Paid / unpaid")).toBeDefined();
     expect(screen.getByText("1 / 1")).toBeDefined();
     expect(screen.getByText("Average sale")).toBeDefined();
     expect(screen.getByText("₱60")).toBeDefined();
@@ -227,7 +227,7 @@ describe("HistoryPage filters and pagination", () => {
     expect(screen.getByText("Showing 1–20 of 24")).toBeDefined();
   });
 
-  it("Clear restores the unfiltered ledger", async () => {
+  it("Clear dates restores the unfiltered ledger", async () => {
     renderHistory(datedFixture());
     await screen.findByRole("table");
     fireEvent.change(screen.getByLabelText("From date"), {
@@ -239,7 +239,7 @@ describe("HistoryPage filters and pagination", () => {
     expect(bodyRowCount()).toBe(2);
     expect(screen.getByText("Showing 1–2 of 2")).toBeDefined();
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear dates" }));
     expect(bodyRowCount()).toBe(20);
     expect(screen.getByText("Showing 1–20 of 25")).toBeDefined();
     expect((screen.getByLabelText("From date") as HTMLInputElement).value).toBe(

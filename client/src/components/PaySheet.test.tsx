@@ -22,7 +22,7 @@ function renderSheet(overrides: Partial<Parameters<typeof PaySheet>[0]> = {}) {
 }
 
 describe("PaySheet cash calculator", () => {
-  it("opens on the total with Confirm disabled and a red short readout", () => {
+  it("opens on the total with Confirm disabled and a red Short readout", () => {
     renderSheet();
 
     const confirm = screen.getByRole("button", {
@@ -30,7 +30,7 @@ describe("PaySheet cash calculator", () => {
     }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
 
-    const short = screen.getByText("short ₱140.00");
+    const short = screen.getByText("Short ₱140.00");
     expect(short.className).toContain("text-danger");
   });
 
@@ -69,7 +69,7 @@ describe("PaySheet cash calculator", () => {
       target: { value: "100" },
     });
 
-    const short = screen.getByText("short ₱40.00");
+    const short = screen.getByText("Short ₱40.00");
     expect(short.className).toContain("text-danger");
     expect(
       (screen.getByRole("button", {

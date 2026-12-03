@@ -1,61 +1,101 @@
 @import "tailwindcss";
+@import "@fontsource-variable/bricolage-grotesque/wght.css";
 
+/*
+ * Solace design tokens.
+ *
+ * Named for the cafe: roast (ink), steamed milk (paper), crema (accent),
+ * matcha (ok / money in), sili (danger / overdue), calamansi-amber (warn /
+ * due soon). Token names stay generic so every page reads them the same way.
+ *
+ * Radius hierarchy: panels 14px (--radius-panel), controls 10px
+ * (--radius-box), pills fully round. Only floating layers carry a shadow.
+ */
 :root {
-  --color-ink: #141210;
-  --color-paper: #faf8f4;
-  --color-accent: #8a5a2b;
-  --color-muted: #6f6a61;
-  --color-danger: #c0392b;
-  --color-ok: #2e7d32;
-  --color-ok-tint: #e8f3e9;
-  --color-ok-border: #bfdcc3;
-  --color-accent-soft: #b98a5e;
+  --color-ink: #1e1915;
+  --color-paper: #f5f4f1;
+  --color-surface: #ffffff;
+  --color-accent: #9a5a26;
+  --color-accent-soft: #c8925f;
+  --color-accent-tint: #f6ece2;
+  --color-muted: #6b655e;
+  --color-line: rgba(30, 25, 21, 0.1);
+  --color-danger: #b3261e;
+  --color-danger-tint: #fbeceb;
+  --color-warn: #8f5b0a;
+  --color-warn-tint: #fdf3e1;
+  --color-ok: #4c7a3d;
+  --color-ok-tint: #edf3ea;
+  --color-ok-border: #c4d8bc;
   --radius-box: 10px;
-  --shadow-soft: 0 1px 2px rgba(20, 18, 16, 0.08);
-  --shadow-sheet: 0 12px 32px rgba(20, 18, 16, 0.18);
+  --radius-panel: 14px;
+  --shadow-soft: 0 1px 2px rgba(30, 25, 21, 0.06);
+  --shadow-float: 0 10px 30px rgba(30, 25, 21, 0.16);
+  --shadow-sheet: 0 12px 32px rgba(30, 25, 21, 0.18);
   --bottom-nav-height: calc(4rem + env(safe-area-inset-bottom));
 }
 
 @theme inline {
   --color-ink: var(--color-ink);
   --color-paper: var(--color-paper);
+  --color-surface: var(--color-surface);
   --color-accent: var(--color-accent);
+  --color-accent-soft: var(--color-accent-soft);
+  --color-accent-tint: var(--color-accent-tint);
   --color-muted: var(--color-muted);
+  --color-line: var(--color-line);
   --color-danger: var(--color-danger);
+  --color-danger-tint: var(--color-danger-tint);
+  --color-warn: var(--color-warn);
+  --color-warn-tint: var(--color-warn-tint);
   --color-ok: var(--color-ok);
   --color-ok-tint: var(--color-ok-tint);
   --color-ok-border: var(--color-ok-border);
-  --color-accent-soft: var(--color-accent-soft);
   --radius-box: var(--radius-box);
+  --radius-panel: var(--radius-panel);
   --shadow-soft: var(--shadow-soft);
+  --shadow-float: var(--shadow-float);
   --shadow-sheet: var(--shadow-sheet);
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, "Noto Sans", "Liberation Sans", sans-serif,
     "Apple Color Emoji", "Segoe UI Emoji";
+  --font-display: "Bricolage Grotesque Variable", var(--font-sans);
 }
 
 body {
   background-color: var(--color-paper);
   color: var(--color-ink);
   font-family: var(--font-sans);
+  /* Every peso lines up: tables, totals, and the till receipt. */
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
 }
 
 h1,
 h2,
 h3 {
-  letter-spacing: -0.02em;
-  line-height: 1.1;
+  font-family: var(--font-display);
+  letter-spacing: -0.015em;
+  line-height: 1.15;
 }
 
+/*
+ * Small field/stat label. Sentence case on purpose: the old tracked
+ * all-caps eyebrow is retired everywhere through this one class.
+ */
 .label {
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 @layer components {
   .page-title {
-    font-size: 1.875rem;
-    font-weight: 600;
+    font-family: var(--font-display);
+    font-size: 1.75rem;
+    font-weight: 650;
+    letter-spacing: -0.025em;
+    line-height: 1.1;
   }
 
   @media (min-width: 40rem) {
@@ -64,10 +104,19 @@ h3 {
     }
   }
 
+  /* Big peso figures (stat values, totals) share the display face. */
+  .figure {
+    font-family: var(--font-display);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+  }
+
   .field {
     min-height: 2.75rem;
-    border: 1px solid color-mix(in srgb, var(--color-ink) 20%, transparent);
-    background-color: var(--color-paper);
+    border: 1px solid color-mix(in srgb, var(--color-ink) 18%, transparent);
+    border-radius: var(--radius-box);
+    background-color: var(--color-surface);
     padding: 0.5rem 0.75rem;
     font-size: 1rem;
     color: var(--color-ink);
@@ -96,18 +145,16 @@ h3 {
     min-height: 2.75rem;
     align-items: center;
     gap: 0.5rem;
-    border: 1px solid color-mix(in srgb, var(--color-ink) 20%, transparent);
-    padding: 0 0.75rem;
+    border: 1px solid color-mix(in srgb, var(--color-ink) 18%, transparent);
+    border-radius: var(--radius-box);
+    background-color: var(--color-surface);
+    padding: 0 0.875rem;
     font-size: 0.875rem;
     font-weight: 600;
     color: var(--color-ink);
     transition:
       border-color 150ms ease,
       background-color 150ms ease;
-  }
-
-  .action-link {
-    border-radius: var(--radius-box);
   }
 
   @media (hover: hover) {
@@ -247,4 +294,37 @@ h3 {
 /* The global :focus-visible ring is accent; this keeps it visible on ink. */
 .focus-paper:focus-visible {
   outline-color: var(--color-paper);
+}
+
+/*
+ * Till receipt (dashboard hero): a white slip with a torn zigzag foot.
+ * The mask cuts the teeth; the wrapper's drop-shadow draws the hairline
+ * edge around the masked shape (box-shadow would be clipped by the mask).
+ */
+.receipt-wrap {
+  filter: drop-shadow(0 0 0.5px rgba(30, 25, 21, 0.35))
+    drop-shadow(0 6px 14px rgba(30, 25, 21, 0.08));
+}
+
+.receipt {
+  --tooth: 14px;
+  background: var(--color-surface);
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+  padding-bottom: calc(var(--tooth) + 1rem);
+  -webkit-mask:
+    linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth)) no-repeat,
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg)
+      bottom / var(--tooth) var(--tooth) repeat-x;
+  mask:
+    linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth)) no-repeat,
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg)
+      bottom / var(--tooth) var(--tooth) repeat-x;
+}
+
+/* Dotted leader between a receipt label and its amount. */
+.leader {
+  flex: 1 1 auto;
+  min-width: 1rem;
+  margin: 0 0.5rem 0.3em;
+  border-bottom: 1.5px dotted color-mix(in srgb, var(--color-ink) 28%, transparent);
 }

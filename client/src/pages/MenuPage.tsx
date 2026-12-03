@@ -15,14 +15,26 @@ import { formatPeso } from "../lib/formatPeso";
 import { sortCategories } from "../lib/sortCategories";
 import { parseVariants } from "../lib/variants";
 import {
-  Reveal,
   StaggerGroup,
   StaggerItem,
   StaggerList,
   StaggerSection,
 } from "../components/motion";
-import { Badge, Box, Button, PageFrame } from "../components/ui";
-import { Dialog, useDialogFocus } from "../components/Dialog";
+import {
+  Badge,
+  Box,
+  Button,
+  EmptyState,
+  PageFrame,
+  PageHeader,
+} from "../components/ui";
+import { Dialog, DialogActions } from "../components/Dialog";
+import { Field } from "../components/Field";
+
+/** Page copy; keep MenuFallback in routes.tsx in step so lazy loading does not flash. */
+const MENU_TITLE = "Menu";
+const MENU_DESCRIPTION =
+  "Everything on the register, by type. Tap an item to see its sales or edit it.";
 
 interface ShowcaseProps {
   categories: Category[];
@@ -104,7 +116,7 @@ export function MenuItemDialog({
     <Dialog open onClose={onClose} title={title}>
       <form
         aria-label={isEdit ? `Edit ${initial.name} form` : "Add menu item form"}
-        className="flex flex-col gap-3"
+        className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
           const data = new FormData(event.currentTarget);
@@ -137,81 +149,80 @@ export function MenuItemDialog({
           });
         }}
       >
-        <label className="flex flex-col gap-1 text-sm">
-          <span>Name</span>
+        <Field label="Name">
           <input
             name="name"
             type="text"
             required
             defaultValue={initial?.name ?? ""}
-            placeholder="Item name"
+            placeholder="e.g. Spanish Latte"
             aria-label="Name"
             className="field"
           />
-        </label>
-        <label className="flex flex-col gap-1 text-sm">
-          <span>Type</span>
-          <select
-            name="category_id"
-            aria-label="Type"
-            value={categoryId}
-            onChange={(event) => setCategoryId(Number(event.target.value))}
-            className="field"
-          >
-            {categories.map((category) => (
-              <option key={category.id} value={category.id}>
-                {category.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-sm">
-          <span>Price</span>
-          <input
-            name="price"
-            type="number"
-            min="0"
-            step="any"
-            required
-            defaultValue={pricePesos}
-            placeholder="Price (₱)"
-            aria-label="Price"
-            className="field"
-          />
-        </label>
+        </Field>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label="Type">
+            <select
+              name="category_id"
+              aria-label="Type"
+              value={categoryId}
+              onChange={(event) => setCategoryId(Number(event.target.value))}
+              className="field"
+            >
+              {categories.map((category) => (
+                <option key={category.id} value={category.id}>
+                  {category.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Price (₱)">
+            <input
+              name="price"
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step="any"
+              required
+              defaultValue={pricePesos}
+              placeholder="0"
+              aria-label="Price"
+              className="field"
+            />
+          </Field>
+        </div>
         {isFood ? (
-          <>
-            <label className="flex flex-col gap-1 text-sm">
-              <span>Variants</span>
-              <input
-                name="variants"
-                type="text"
-                defaultValue={variantsDefault}
-                placeholder="Fried, Steamed"
-                aria-label="Variants"
-                className="field"
-              />
-            </label>
-            <p className="text-sm text-muted">
-              Separate variants with commas, e.g. Fried, Steamed. POS will
-              prompt for a choice when variants exist.
-            </p>
-          </>
+          <Field
+            label="Variants"
+            hint="Separate variants with commas, e.g. Fried, Steamed. POS will prompt for a choice when variants exist."
+          >
+            <input
+              name="variants"
+              type="text"
+              defaultValue={variantsDefault}
+              placeholder="Fried, Steamed"
+              aria-label="Variants"
+              className="field"
+            />
+          </Field>
         ) : null}
-        <div className="mt-1 flex gap-2">
-          <Button type="submit" variant="primary" disabled={pending}>
-            Save
-          </Button>
+        {formError ?? error ? (
+          <p
+            role="alert"
+            className="rounded-box bg-danger-tint px-3 py-2 text-sm text-danger"
+          >
+            {formError ?? error}
+          </p>
+        ) : null}
+        <DialogActions className="mt-2">
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-        </div>
+          <Button type="submit" variant="primary" loading={pending}>
+            {isEdit ? "Save changes" : "Add item"}
+          </Button>
+        </DialogActions>
       </form>
-      {formError ?? error ? (
-        <p role="alert" className="mt-2 text-sm text-accent">
-          {formError ?? error}
-        </p>
-      ) : null}
     </Dialog>
   );
 }
@@ -242,9 +253,6 @@ export function ItemPopup({
   const [totals, setTotals] = useState<ItemTotals | null>(null);
   const [totalsLoading, setTotalsLoading] = useState(true);
   const [totalsError, setTotalsError] = useState<string | null>(null);
-  // Inline panel, but it still owns the shared dialog contract: Escape /
-  // backdrop close, focus trap, and focus restore to the row that opened it.
-  const panelRef = useDialogFocus(true, onClose);
 
   useEffect(() => {
     let cancelled = false;
@@ -267,69 +275,115 @@ export function ItemPopup({
     };
   }, [item.id]);
 
+  // The shared Dialog owns the contract: Escape / backdrop close, focus
+  // trap, and focus restore to the card that opened it.
   return (
-    <div
-      data-testid="menu-popup-backdrop"
-      onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 px-4 py-4"
+    <Dialog
+      open
+      onClose={onClose}
+      title={item.name}
+      closeLabel="Close"
+      backdropTestId="menu-popup-backdrop"
     >
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={item.name}
-        tabIndex={-1}
-        onClick={(event) => event.stopPropagation()}
-        className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto overscroll-contain border border-ink/20 bg-paper px-6 pt-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] text-ink"
-      >
-        <div className="flex items-start justify-between gap-4">
-          <p className="label text-xs text-muted">Solace &middot; Menu item</p>
-          <Button variant="outline" onClick={onClose}>
-            Close
-          </Button>
-        </div>
-        <h2 className="mt-2 text-2xl font-semibold">{item.name}</h2>
-        <p className="mt-2 text-base">{categoryName}</p>
-        <p className="mt-1 text-lg font-semibold text-accent">
-          {formatPeso(item.price_cents)}
-        </p>
-        <p className="mt-1 text-sm">
-          Status: {item.active === 1 ? "Active" : "Inactive"}
-        </p>
-        <div className="mt-4">
-          {totalsLoading ? (
-            <p className="text-sm text-muted" aria-busy="true">
-              Loading totals…
-            </p>
-          ) : totalsError ? (
-            <p role="alert" className="text-sm text-accent">
-              {totalsError}
-            </p>
-          ) : totals ? (
-            <div className="flex flex-col gap-1 text-sm">
-              <p>Total sold: {totals.total_qty}</p>
-              <p>Total revenue: {formatPeso(totals.total_revenue_cents)}</p>
-            </div>
-          ) : null}
-        </div>
-        <div className="mt-4 flex gap-2">
-          <Button variant="outline" onClick={onEdit}>
-            Edit
-          </Button>
-          <Button
-            variant="outline"
-            onClick={onToggleActive}
-            disabled={togglePending}
-          >
-            {item.active === 1 ? "Deactivate" : "Activate"}
-          </Button>
-        </div>
-        {toggleError ? (
-          <p role="alert" className="mt-2 text-sm text-accent">
-            {toggleError}
+      <div className="flex flex-wrap items-center gap-2">
+        {categoryName !== "" ? <Badge tone="accent">{categoryName}</Badge> : null}
+        <Badge tone={item.active === 1 ? "ok" : "neutral"}>
+          {item.active === 1 ? "Active" : "Inactive"}
+        </Badge>
+      </div>
+      <p className="figure mt-3 text-3xl">{formatPeso(item.price_cents)}</p>
+      <div className="mt-5 rounded-box border border-line bg-paper px-4 py-3">
+        <p className="label mb-1.5 text-xs text-muted">All-time sales</p>
+        {totalsLoading ? (
+          <p className="text-sm text-muted" aria-busy="true">
+            Loading totals…
           </p>
+        ) : totalsError ? (
+          <p role="alert" className="text-sm text-danger">
+            {totalsError}
+          </p>
+        ) : totals ? (
+          <div className="flex flex-col gap-1 text-sm">
+            <p>Total sold: {totals.total_qty}</p>
+            <p>Total revenue: {formatPeso(totals.total_revenue_cents)}</p>
+          </div>
         ) : null}
       </div>
+      {toggleError ? (
+        <p
+          role="alert"
+          className="mt-4 rounded-box bg-danger-tint px-3 py-2 text-sm text-danger"
+        >
+          {toggleError}
+        </p>
+      ) : null}
+      <DialogActions>
+        <Button
+          variant="outline"
+          onClick={onToggleActive}
+          disabled={togglePending}
+        >
+          {item.active === 1 ? "Deactivate" : "Activate"}
+        </Button>
+        <Button variant="primary" onClick={onEdit}>
+          Edit
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+/**
+ * Item card: a compact name/price row on phones, a two-line card from `sm`.
+ * Hairline border on surface; `card-interactive` adds the hover lift.
+ */
+const CARD_CLASS =
+  "press flex h-full min-h-14 w-full items-center justify-between gap-3 rounded-box border border-line bg-surface px-4 py-3 text-left sm:min-h-24 sm:flex-col sm:items-start";
+
+/**
+ * Category filter chips. One horizontally scrolling row on phones (no
+ * wrap, no page overflow); wraps from `md`. Selection is aria-pressed.
+ */
+function CategoryChips({
+  categories,
+  active,
+  onChange,
+}: {
+  categories: Category[];
+  active: number | "all";
+  onChange: (value: number | "all") => void;
+}) {
+  const options: { value: number | "all"; label: string }[] = [
+    { value: "all", label: "All" },
+    ...categories.map((category) => ({
+      value: category.id,
+      label: category.name,
+    })),
+  ];
+  return (
+    <div
+      role="group"
+      aria-label="Category filter"
+      className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none] sm:-mx-5 sm:px-5 md:flex-wrap md:overflow-visible"
+    >
+      {options.map((option) => {
+        const selected = active === option.value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={selected}
+            onClick={() => onChange(option.value)}
+            className={`press min-h-11 shrink-0 whitespace-nowrap rounded-full border px-4 text-sm font-semibold ${
+              selected
+                ? "border-ink bg-ink text-paper"
+                : "border-ink/15 bg-surface text-ink hover:border-ink/45"
+            }`}
+          >
+            {option.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -447,64 +501,45 @@ export function MenuShowcase({ categories, items }: ShowcaseProps) {
     .filter((group) => group.rows.length > 0);
   const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
 
+  const addButton = (
+    <Button
+      variant="primary"
+      className="shrink-0"
+      onClick={() => {
+        setSaveError(null);
+        setDialog({ mode: "add" });
+      }}
+    >
+      Add item
+    </Button>
+  );
+
   return (
-    <div className="flex flex-col gap-8">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <p className="label text-xs text-muted">Solace &middot; Menu</p>
-        <Button
-          variant="outline"
-          onClick={() => {
-            setSaveError(null);
-            setDialog({ mode: "add" });
-          }}
-        >
-          Add
-        </Button>
-      </div>
+    <div className="flex flex-col gap-6">
       {categories.length === 0 || items.length === 0 ? (
-        <p className="py-16 text-center text-muted">No items available</p>
+        <EmptyState message="No items available">{addButton}</EmptyState>
       ) : (
         <>
           <Box className="flex flex-col gap-4">
-            <div
-              className="flex flex-wrap gap-2"
-              role="group"
-              aria-label="Category filter"
-            >
-              <Button
-                variant={activeCategory === "all" ? "primary" : "outline"}
-                ariaPressed={activeCategory === "all"}
-                onClick={() => setActiveCategory("all")}
-              >
-                All
-              </Button>
-              {sortCategories(categories).map((category) => (
-                <Button
-                  key={category.id}
-                  variant={
-                    activeCategory === category.id ? "primary" : "outline"
-                  }
-                  ariaPressed={activeCategory === category.id}
-                  onClick={() => setActiveCategory(category.id)}
-                >
-                  {category.name}
-                </Button>
-              ))}
-            </div>
-            <label className="flex flex-col gap-2">
-              <span className="label text-xs text-muted">Search drinks</span>
+            <div className="flex items-center gap-2">
               <input
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search drinks…"
+                placeholder="Search by name"
                 aria-label="Search drinks"
-                className="field"
+                className="field min-w-0 flex-1"
               />
-            </label>
+              {addButton}
+            </div>
+            <CategoryChips
+              categories={sortCategories(categories)}
+              active={activeCategory}
+              onChange={setActiveCategory}
+            />
           </Box>
           {visible.length === 0 && inactive.length === 0 ? (
-            <p className="py-8 text-center text-muted">No items found</p>
+            <EmptyState message="No items found" />
           ) : (
             <>
               {groups.length > 0 ? (
@@ -512,7 +547,7 @@ export function MenuShowcase({ categories, items }: ShowcaseProps) {
                   {groups.map(({ category, rows }) => (
                     <StaggerSection key={category.id}>
                       <Box title={category.name}>
-                        <StaggerList className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                        <StaggerList className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3 xl:grid-cols-3">
                           {rows.map((item) => (
                             <StaggerItem key={item.id} className="min-w-0">
                               <button
@@ -521,12 +556,12 @@ export function MenuShowcase({ categories, items }: ShowcaseProps) {
                                   setToggleError(null);
                                   setPopupItem(item);
                                 }}
-                                className="card-interactive press flex h-full min-h-24 w-full flex-col items-start justify-between gap-3 rounded-box border border-ink/15 bg-paper px-4 py-3 text-left"
+                                className={`card-interactive ${CARD_CLASS}`}
                               >
-                                <span className="text-lg font-medium leading-snug">
+                                <span className="min-w-0 text-base font-medium leading-snug sm:text-lg">
                                   {item.name}
                                 </span>
-                                <span className="text-base font-semibold text-accent">
+                                <span className="figure shrink-0 text-base text-accent">
                                   {formatPeso(item.price_cents)}
                                 </span>
                               </button>
@@ -544,13 +579,16 @@ export function MenuShowcase({ categories, items }: ShowcaseProps) {
                     type="button"
                     onClick={() => setShowInactive((value) => !value)}
                     aria-expanded={showInactive}
-                    className="press min-h-11 self-start border border-ink px-4 py-2 text-sm font-semibold hover:bg-ink/[0.04]"
+                    className="press inline-flex min-h-11 items-center self-start rounded-box border border-ink/15 bg-surface px-4 text-sm font-semibold hover:border-ink/45"
                   >
                     {showInactive ? "Hide inactive" : "Show inactive"}
                   </button>
                   {showInactive ? (
-                    <Box title={`Inactive (${inactive.length})`}>
-                      <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    <Box
+                      title={`Inactive (${inactive.length})`}
+                      description="Hidden from the register. Open one to activate it again."
+                    >
+                      <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3 xl:grid-cols-3">
                         {sortCategories(categories).flatMap((category) =>
                           sortMenuItems(
                             inactiveByCategory.get(category.id) ?? [],
@@ -562,13 +600,13 @@ export function MenuShowcase({ categories, items }: ShowcaseProps) {
                                   setToggleError(null);
                                   setPopupItem(item);
                                 }}
-                                className="card-interactive press flex h-full min-h-24 w-full flex-col items-start justify-between gap-3 rounded-box border border-ink/15 bg-paper px-4 py-3 text-left text-muted"
+                                className={`card-interactive ${CARD_CLASS} text-muted`}
                               >
-                                <span className="text-lg">
-                                  {item.name}{" "}
+                                <span className="flex min-w-0 flex-wrap items-center gap-2 text-base sm:text-lg">
+                                  {item.name}
                                   <Badge tone="neutral">Inactive</Badge>
                                 </span>
-                                <span className="text-base font-semibold">
+                                <span className="figure shrink-0 text-base">
                                   {formatPeso(item.price_cents)}
                                 </span>
                               </button>
@@ -625,14 +663,19 @@ export function MenuShowcase({ categories, items }: ShowcaseProps) {
 
 function LoadingSkeleton() {
   return (
-    <div className="flex flex-col gap-12" aria-busy="true" aria-label="Loading menu">
+    <div className="flex flex-col gap-6" aria-busy="true" aria-label="Loading menu">
+      <div className="h-32 rounded-[var(--radius-panel)] border border-line bg-surface" />
       {[0, 1].map((section) => (
-        <div key={section} className="flex flex-col gap-5">
-          <div className="h-3 w-24 bg-ink/10" />
-          <div className="h-7 w-48 bg-ink/10" />
-          <div className="h-5 w-full bg-ink/10" />
-          <div className="h-5 w-full bg-ink/10" />
-          <div className="h-5 w-2/3 bg-ink/10" />
+        <div
+          key={section}
+          className="flex flex-col gap-4 rounded-[var(--radius-panel)] border border-line bg-surface p-4 sm:p-5"
+        >
+          <div className="h-5 w-32 rounded-full bg-ink/[0.06]" />
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3 xl:grid-cols-3">
+            {[0, 1, 2].map((card) => (
+              <div key={card} className="h-14 rounded-box bg-ink/[0.04] sm:h-24" />
+            ))}
+          </div>
         </div>
       ))}
     </div>
@@ -655,16 +698,12 @@ export default function MenuPage() {
   return (
     <main className="min-h-screen bg-paper text-ink">
       <PageFrame>
-        <Reveal className="flex flex-col gap-3">
-          <p className="label text-xs text-muted">Cafe</p>
-          <h1 className="page-title">Solace</h1>
-          <p className="text-sm text-muted">Warm espresso, quiet room.</p>
-        </Reveal>
+        <PageHeader title={MENU_TITLE} description={MENU_DESCRIPTION} />
         {isLoading ? (
           <LoadingSkeleton />
         ) : isError ? (
-          <div className="flex flex-col items-start gap-4 py-16">
-            <p role="alert" className="text-lg">
+          <Box className="flex flex-col items-start gap-3">
+            <p role="alert" className="text-base font-medium">
               Could not load the menu.
             </p>
             <Button
@@ -674,9 +713,9 @@ export default function MenuPage() {
                 void itemsQuery.refetch();
               }}
             >
-              Retry
+              Try again
             </Button>
-          </div>
+          </Box>
         ) : (
           <MenuShowcase
             categories={categoriesQuery.data ?? []}

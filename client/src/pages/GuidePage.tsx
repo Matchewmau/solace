@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   deleteRecipe,
@@ -20,9 +20,16 @@ import {
 } from "../api/menu";
 import { sortCategories } from "../lib/sortCategories";
 import { canonicalUnit } from "../lib/units";
-import { Reveal, StaggerGroup, StaggerItem, StaggerList, StaggerSection } from "../components/motion";
-import { Box, Button, PageFrame } from "../components/ui";
-import { Dialog } from "../components/Dialog";
+import { StaggerGroup, StaggerItem, StaggerList, StaggerSection } from "../components/motion";
+import {
+  Box,
+  Button,
+  EmptyState,
+  PageFrame,
+  PageHeader,
+} from "../components/ui";
+import { Dialog, DialogActions } from "../components/Dialog";
+import { Field } from "../components/Field";
 import { UnitSelect } from "../components/UnitSelect";
 
 /**
@@ -70,6 +77,66 @@ function sortRecipes(recipes: Recipe[]): Recipe[] {
   );
 }
 
+/** Page copy; keep GuideFallback in routes.tsx in step so lazy loading does not flash. */
+const GUIDE_TITLE = "Barista guide";
+const GUIDE_DESCRIPTION = "Brew steps and ingredients for every drink.";
+
+/**
+ * Recipe card: a compact name/steps row on phones, a two-line card from
+ * `sm`. Hairline border on surface; the selected drink takes the accent.
+ */
+const CARD_CLASS =
+  "press flex h-full min-h-14 w-full items-center justify-between gap-3 rounded-box border px-4 py-3 text-left sm:min-h-24 sm:flex-col sm:items-start";
+
+/**
+ * Category filter chips. One horizontally scrolling row on phones (no
+ * wrap, no page overflow); wraps from `md`. Selection is aria-pressed.
+ * Mirrors the Menu page chips.
+ */
+function CategoryChips({
+  categories,
+  active,
+  onChange,
+}: {
+  categories: Category[];
+  active: number | "all";
+  onChange: (value: number | "all") => void;
+}) {
+  const options: { value: number | "all"; label: string }[] = [
+    { value: "all", label: "All" },
+    ...categories.map((category) => ({
+      value: category.id,
+      label: category.name,
+    })),
+  ];
+  return (
+    <div
+      role="group"
+      aria-label="Category filter"
+      className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none] sm:-mx-5 sm:px-5 md:flex-wrap md:overflow-visible"
+    >
+      {options.map((option) => {
+        const selected = active === option.value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={selected}
+            onClick={() => onChange(option.value)}
+            className={`press min-h-11 shrink-0 whitespace-nowrap rounded-full border px-4 text-sm font-semibold ${
+              selected
+                ? "border-ink bg-ink text-paper"
+                : "border-ink/15 bg-surface text-ink hover:border-ink/45"
+            }`}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 interface BrowserProps {
   recipes: Recipe[];
   categories: Category[];
@@ -80,14 +147,22 @@ interface BrowserProps {
   onQueryChange: (value: string) => void;
   selectedId: number | null;
   onSelect: (id: number) => void;
+  /** Optional action (the Add button) beside the search box. */
+  action?: ReactNode;
 }
 
 function LoadingSkeleton() {
   return (
-    <div className="flex flex-col gap-5" aria-busy="true" aria-label="Loading guide">
-      {[0, 1, 2].map((row) => (
-        <div key={row} className="h-5 w-full bg-ink/10" />
-      ))}
+    <div className="flex flex-col gap-6" aria-busy="true" aria-label="Loading guide">
+      <div className="h-32 rounded-[var(--radius-panel)] border border-line bg-surface" />
+      <div className="flex flex-col gap-4 rounded-[var(--radius-panel)] border border-line bg-surface p-4 sm:p-5">
+        <div className="h-5 w-32 rounded-full bg-ink/[0.06]" />
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3 xl:grid-cols-3">
+          {[0, 1, 2].map((card) => (
+            <div key={card} className="h-14 rounded-box bg-ink/[0.04] sm:h-24" />
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
@@ -109,6 +184,7 @@ export function GuideBrowser({
   onQueryChange,
   selectedId,
   onSelect,
+  action,
 }: BrowserProps) {
   const filtered = filterRecipes(
     recipes,
@@ -130,49 +206,31 @@ export function GuideBrowser({
   return (
     <div className="flex flex-col gap-6">
       <Box className="flex flex-col gap-4">
-        <div
-          className="flex flex-wrap gap-2"
-          role="group"
-          aria-label="Category filter"
-        >
-          <Button
-            variant={activeCategory === "all" ? "primary" : "outline"}
-            ariaPressed={activeCategory === "all"}
-            onClick={() => onCategoryChange("all")}
-          >
-            All
-          </Button>
-          {categories.map((category) => (
-            <Button
-              key={category.id}
-              variant={activeCategory === category.id ? "primary" : "outline"}
-              ariaPressed={activeCategory === category.id}
-              onClick={() => onCategoryChange(category.id)}
-            >
-              {category.name}
-            </Button>
-          ))}
-        </div>
-        <label className="flex flex-col gap-2">
-          <span className="label text-xs text-muted">Search drinks</span>
+        <div className="flex items-center gap-2">
           <input
             type="search"
             value={query}
             onChange={(event) => onQueryChange(event.target.value)}
-            placeholder="Search drinks…"
+            placeholder="Search drinks"
             aria-label="Search drinks"
-            className="field"
+            className="field min-w-0 flex-1"
           />
-        </label>
+          {action}
+        </div>
+        <CategoryChips
+          categories={categories}
+          active={activeCategory}
+          onChange={onCategoryChange}
+        />
       </Box>
       {filtered.length === 0 ? (
-        <p className="py-8 text-center text-muted">No drinks found</p>
+        <EmptyState message="No drinks found" />
       ) : (
         <StaggerGroup className="flex flex-col gap-6">
           {groups.map(({ category, rows }) => (
             <StaggerSection key={category.id}>
               <Box title={category.name}>
-                <StaggerList className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                <StaggerList className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3 xl:grid-cols-3">
                   {rows.map((recipe) => (
                     <StaggerItem key={recipe.id} className="min-w-0">
                       <button
@@ -180,16 +238,16 @@ export function GuideBrowser({
                         onClick={() => onSelect(recipe.id)}
                         aria-pressed={recipe.id === selectedId}
                         aria-label={recipe.menu_item_name}
-                        className={`press flex h-full min-h-24 w-full flex-col items-start justify-between gap-3 rounded-box border px-4 py-3 text-left ${
+                        className={`${CARD_CLASS} ${
                           recipe.id === selectedId
-                            ? "border-accent bg-accent/5 text-accent"
-                            : "card-interactive border-ink/15 bg-paper"
+                            ? "border-accent bg-accent-tint"
+                            : "card-interactive border-line bg-surface"
                         }`}
                       >
-                        <span className="text-lg font-medium leading-snug">
+                        <span className="min-w-0 text-base font-medium leading-snug sm:text-lg">
                           {recipe.menu_item_name}
                         </span>
-                        <span className="text-sm text-muted">
+                        <span className="shrink-0 text-sm text-muted">
                           {stepHint(recipe.steps)}
                         </span>
                       </button>
@@ -312,16 +370,25 @@ export function GuideForm({
     <Dialog open onClose={onClose} title={isEdit ? "Edit recipe" : "Add recipe"}>
       <form
         aria-label={isEdit ? "Edit recipe form" : "Add recipe form"}
-        className="flex flex-col gap-3"
+        className="flex flex-col gap-4"
         onSubmit={handleSubmit}
       >
         {isEdit ? (
-          <p className="text-sm">
-            Drink: <span className="font-semibold">{initial.menu_item_name}</span>
+          <p className="text-sm text-muted">
+            Drink:{" "}
+            <span className="font-semibold text-ink">
+              {initial.menu_item_name}
+            </span>
           </p>
         ) : (
-          <label className="flex flex-col gap-1 text-sm">
-            <span>Drink</span>
+          <Field
+            label="Drink"
+            hint={
+              drinks.length === 0
+                ? "Every drink already has a guide. Add a drink on the Menu page first."
+                : undefined
+            }
+          >
             <select
               value={drinkId}
               onChange={(event) => setDrinkId(event.target.value)}
@@ -334,16 +401,9 @@ export function GuideForm({
                 </option>
               ))}
             </select>
-          </label>
+          </Field>
         )}
-        {!isEdit && drinks.length === 0 ? (
-          <p className="text-sm text-muted">
-            Every drink already has a guide. Add a drink on the Menu page
-            first.
-          </p>
-        ) : null}
-        <label className="flex flex-col gap-1 text-sm">
-          <span>Steps</span>
+        <Field label="Steps" hint="One step per line.">
           <textarea
             value={steps}
             onChange={(event) => setSteps(event.target.value)}
@@ -353,16 +413,15 @@ export function GuideForm({
             aria-label="Steps"
             className="field"
           />
-        </label>
-        <div className="flex flex-col gap-2">
-          <span className="text-sm">Ingredients</span>
+        </Field>
+        <fieldset className="flex min-w-0 flex-col gap-3">
+          <legend className="mb-1.5 text-sm font-medium">Ingredients</legend>
           {rows.map((row, index) => (
             <div
               key={row.id}
-              className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_5rem_7rem_auto] sm:items-end"
+              className="grid grid-cols-1 gap-3 rounded-box border border-line p-3 sm:grid-cols-[1fr_5rem_7rem_auto] sm:items-end sm:gap-2 sm:border-0 sm:p-0"
             >
-              <label className="flex flex-col gap-1 text-sm">
-                <span>Ingredient</span>
+              <Field label="Ingredient">
                 <input
                   type="text"
                   value={row.ingredient}
@@ -373,11 +432,11 @@ export function GuideForm({
                   aria-label={`Ingredient ${index + 1}`}
                   className="field"
                 />
-              </label>
-              <label className="flex flex-col gap-1 text-sm">
-                <span>Qty</span>
+              </Field>
+              <Field label="Qty">
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="0"
                   step="any"
                   value={row.qty}
@@ -388,25 +447,28 @@ export function GuideForm({
                   aria-label={`Qty ${index + 1}`}
                   className="field"
                 />
-              </label>
-              <label className="flex flex-col gap-1 text-sm">
-                <span>Unit</span>
+              </Field>
+              <Field label="Unit">
                 <UnitSelect
                   value={row.unit}
                   onChange={(unit) => updateRow(row.id, { unit })}
                   ariaLabel={`Unit ${index + 1}`}
                 />
-              </label>
+              </Field>
               <Button
                 variant="danger"
                 ariaLabel={`Remove ingredient ${index + 1}`}
+                className="sm:w-11 sm:px-0"
                 onClick={() =>
                   setRows((current) =>
                     current.filter((candidate) => candidate.id !== row.id),
                   )
                 }
               >
-                &minus;
+                <span className="sm:hidden">Remove</span>
+                <span aria-hidden="true" className="hidden text-lg sm:inline">
+                  &minus;
+                </span>
               </Button>
             </div>
           ))}
@@ -417,29 +479,33 @@ export function GuideForm({
           >
             Add ingredient
           </Button>
-          <p className="text-sm text-muted">
+          <p className="text-xs text-muted">
             Qty and unit are optional — leave both blank to save a plain
             description line.
           </p>
-        </div>
-        <div className="mt-1 flex gap-2">
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={pending || (!isEdit && drinks.length === 0)}
+        </fieldset>
+        {formError ?? error ? (
+          <p
+            role="alert"
+            className="rounded-box bg-danger-tint px-3 py-2 text-sm text-danger"
           >
-            Save
-          </Button>
+            {formError ?? error}
+          </p>
+        ) : null}
+        <DialogActions className="mt-2">
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-        </div>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={pending}
+            disabled={!isEdit && drinks.length === 0}
+          >
+            {isEdit ? "Save changes" : "Add recipe"}
+          </Button>
+        </DialogActions>
       </form>
-      {formError ?? error ? (
-        <p role="alert" className="mt-2 text-sm text-accent">
-          {formError ?? error}
-        </p>
-      ) : null}
     </Dialog>
   );
 }
@@ -568,19 +634,28 @@ export default function GuidePage() {
     }
   }
 
+  const addButton = (
+    <Button
+      variant="primary"
+      className="shrink-0"
+      onClick={() => {
+        setSaveError(null);
+        setForm({ mode: "add" });
+      }}
+    >
+      Add recipe
+    </Button>
+  );
+
   return (
     <main className="min-h-screen bg-paper text-ink">
       <PageFrame>
-        <Reveal className="flex flex-col gap-3">
-          <p className="label text-xs text-muted">Cafe</p>
-          <h1 className="page-title">Barista Guide</h1>
-          <p className="text-sm text-muted">Brew steps for every drink.</p>
-        </Reveal>
+        <PageHeader title={GUIDE_TITLE} description={GUIDE_DESCRIPTION} />
         {isLoading ? (
           <LoadingSkeleton />
         ) : isError ? (
-          <div className="flex flex-col items-start gap-4 py-16">
-            <p role="alert" className="text-lg">
+          <Box className="flex flex-col items-start gap-3">
+            <p role="alert" className="text-base font-medium">
               Could not load the guide.
             </p>
             <Button
@@ -591,25 +666,13 @@ export default function GuidePage() {
                 void itemsQuery.refetch();
               }}
             >
-              Retry
+              Try again
             </Button>
-          </div>
+          </Box>
         ) : (
-          <div className="flex flex-col gap-10">
-            <div className="flex items-center justify-between gap-4">
-              <p className="label text-xs text-muted">Solace &middot; Guide</p>
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setSaveError(null);
-                  setForm({ mode: "add" });
-                }}
-              >
-                Add
-              </Button>
-            </div>
+          <div className="flex flex-col gap-6">
             {recipes.length === 0 ? (
-              <p className="py-16 text-center text-muted">No recipes available</p>
+              <EmptyState message="No recipes available">{addButton}</EmptyState>
             ) : (
               <GuideBrowser
                 recipes={drinkRecipes}
@@ -621,6 +684,7 @@ export default function GuidePage() {
                 onQueryChange={setQuery}
                 selectedId={selectedId}
                 onSelect={handleSelect}
+                action={addButton}
               />
             )}
             {/*
@@ -647,16 +711,13 @@ export default function GuidePage() {
                   detailQuery.data?.menu_item_name ?? active?.menu_item_name ?? "…"
                 }`}
               >
-                <p className="label text-xs text-muted">
-                  Solace &middot; Recipe
-                </p>
                 {detailQuery.isLoading ? (
-                  <p className="mt-4 text-muted" aria-busy="true">
+                  <p className="text-sm text-muted" aria-busy="true">
                     Loading recipe…
                   </p>
                 ) : detailQuery.isError ? (
-                  <div className="mt-4 flex flex-col items-start gap-4">
-                    <p role="alert" className="text-lg">
+                  <div className="flex flex-col items-start gap-3">
+                    <p role="alert" className="text-base font-medium">
                       Could not load this recipe.
                     </p>
                     <Button
@@ -665,24 +726,45 @@ export default function GuidePage() {
                         void detailQuery.refetch();
                       }}
                     >
-                      Retry
+                      Try again
                     </Button>
                   </div>
                 ) : detailQuery.data ? (
-                  <div>
-                    <h3 className="mt-6 text-sm font-semibold">Steps</h3>
-                    <p className="mt-2 whitespace-pre-line text-base">
-                      {detailQuery.data.steps}
-                    </p>
-                    <h3 className="mt-6 text-sm font-semibold">Ingredients</h3>
-                    <ul className="mt-2 flex flex-col gap-2">
-                      {detailQuery.data.lines.map((line) => (
-                        <li key={line.id} className="text-base">
-                          {formatLine(line)}
-                        </li>
-                      ))}
-                    </ul>
-                    <div className="mt-6 flex gap-2">
+                  <div className="flex flex-col gap-5">
+                    <section className="flex flex-col gap-2">
+                      <h3 className="text-sm font-semibold text-muted">Steps</h3>
+                      <p className="whitespace-pre-line text-base leading-relaxed">
+                        {detailQuery.data.steps}
+                      </p>
+                    </section>
+                    <section className="flex flex-col gap-2">
+                      <h3 className="text-sm font-semibold text-muted">
+                        Ingredients
+                      </h3>
+                      <ul className="flex flex-col divide-y divide-line rounded-box border border-line bg-paper">
+                        {detailQuery.data.lines.map((line) => (
+                          <li key={line.id} className="px-3 py-2.5 text-base">
+                            {formatLine(line)}
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                    {deleteError ? (
+                      <p
+                        role="alert"
+                        className="rounded-box bg-danger-tint px-3 py-2 text-sm text-danger"
+                      >
+                        {deleteError}
+                      </p>
+                    ) : null}
+                    <DialogActions className="mt-1">
+                      <Button
+                        variant="danger"
+                        disabled={deletePending}
+                        onClick={() => void handleDelete()}
+                      >
+                        {deletePending ? "Deleting…" : "Delete"}
+                      </Button>
                       <Button
                         variant="primary"
                         onClick={() => {
@@ -696,19 +778,7 @@ export default function GuidePage() {
                       >
                         Edit
                       </Button>
-                      <Button
-                        variant="danger"
-                        disabled={deletePending}
-                        onClick={() => void handleDelete()}
-                      >
-                        {deletePending ? "Deleting…" : "Delete"}
-                      </Button>
-                    </div>
-                    {deleteError ? (
-                      <p role="alert" className="mt-2 text-sm text-accent">
-                        {deleteError}
-                      </p>
-                    ) : null}
+                    </DialogActions>
                   </div>
                 ) : null}
               </Dialog>

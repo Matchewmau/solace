@@ -289,6 +289,54 @@ export function registerDashboardRoutes(app, { db }) {
     const salesByDayWeek = await salesByDay(weekStart, weekEnd);
     const salesByDayMonth = await salesByDay(`${month}-01`, monthEnd);
 
+    // COMPARE RULING: like-for-like reference points for the owner's
+    // "how is today going" read. yesterday = date − 1; same_day_last_week =
+    // date − 7; prev_month_to_date = the previous calendar month from its
+    // 1st through the same day-of-month as `date` (clamped to that month's
+    // last day) when `date` falls in `month`, otherwise the whole previous
+    // month. Voided sales never count.
+    const prevMonth = addDays(`${month}-01`, -1).slice(0, 7);
+    const prevMonthEnd = lastDayOfMonth(prevMonth);
+    const prevMonthCutoff =
+      date.slice(0, 7) === month
+        ? `${prevMonth}-${String(
+            Math.min(Number(date.slice(8, 10)), Number(prevMonthEnd.slice(8, 10))),
+          ).padStart(2, "0")}`
+        : prevMonthEnd;
+    const salesCompare = {
+      yesterday_cents: (
+        await income("created_at >= ? AND created_at < ?", dayRange(addDays(date, -1)))
+      ).total_cents,
+      same_day_last_week_cents: (
+        await income("created_at >= ? AND created_at < ?", dayRange(addDays(date, -7)))
+      ).total_cents,
+      prev_month_to_date_cents: (await incomeBetween(`${prevMonth}-01`, prevMonthCutoff))
+        .total_cents,
+    };
+
+    // Open (unpaid, not voided) orders rung up on `date` — money the
+    // counter still has to collect.
+    const openOrders = await db.get(
+      `SELECT COUNT(*)::int AS count, COALESCE(SUM(total_cents), 0)::int AS total_cents
+         FROM sales WHERE paid = 0 AND voided = 0 AND created_at >= ? AND created_at < ?`,
+      dayRange(date),
+    );
+
+    // LOW STOCK RULING: mirrors GET /api/stock_items?low=1 (qty <=
+    // low_threshold). `items` holds the five most depleted relative to
+    // their threshold (qty − threshold ascending, then name).
+    const lowStockCount = (
+      await db.get(
+        "SELECT COUNT(*)::int AS v FROM stock_items WHERE qty <= low_threshold",
+      )
+    ).v;
+    const lowStockItems = await db.all(
+      `SELECT id, name, unit, qty, low_threshold FROM stock_items
+         WHERE qty <= low_threshold
+         ORDER BY (qty - low_threshold) ASC, name ASC
+         LIMIT 5`,
+    );
+
     res.json({
       date,
       month,
@@ -315,6 +363,12 @@ export function registerDashboardRoutes(app, { db }) {
       loans: loanRows,
       best_sellers_week: bestSellersWeek,
       best_sellers_month: bestSellersMonth,
+      sales_compare: salesCompare,
+      open_orders_today: {
+        count: openOrders.count,
+        total_cents: openOrders.total_cents,
+      },
+      low_stock: { count: lowStockCount, items: lowStockItems },
     });
   });
 }

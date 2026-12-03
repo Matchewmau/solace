@@ -13,25 +13,68 @@ import {
 } from "../api/finance";
 import { formatPeso } from "../lib/formatPeso";
 import { Reveal } from "../components/motion";
-import DataTable, { type Column } from "../components/DataTable";
+import {
+  BODY_CELL,
+  BODY_ROW,
+  HEAD_CELL,
+  HEAD_ROW,
+  TABLE_PANEL,
+} from "../components/tableStyles";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Dialog } from "../components/Dialog";
 import { Field } from "../components/Field";
-import { Badge, Button, PageFrame } from "../components/ui";
+import { Badge, Box, Button, PageFrame, PageHeader } from "../components/ui";
 
 function LoadingSkeleton() {
   return (
     <div
-      className="flex flex-col gap-5"
+      className="flex flex-col gap-2"
       aria-busy="true"
       aria-label="Loading payables"
     >
       {[0, 1, 2].map((row) => (
-        <div key={row} className="h-5 w-full bg-ink/10" />
+        <div key={row} className="h-16 rounded-box bg-ink/[0.05]" />
       ))}
     </div>
   );
 }
+
+/*
+ * Ledger table. From `md` up it is a plain table in a white panel; below
+ * `md` each row becomes a compact card: label and amount on the first line,
+ * due date and status under it, actions last. The row's ::after is the
+ * zero-height line break between the first line and the details.
+ */
+const TABLE = "w-full border-collapse text-left text-sm max-md:block";
+const ROW = `${BODY_ROW} max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-3 max-md:gap-y-1 max-md:py-3 max-md:after:order-2 max-md:after:basis-full max-md:after:content-['']`;
+const CELL = `${BODY_CELL} max-md:p-0`;
+const CELL_TITLE = `${CELL} font-semibold max-md:order-1 max-md:min-w-0 max-md:flex-1`;
+const CELL_AMOUNT = `${CELL} figure text-right text-base max-md:order-1`;
+const CELL_META = `${CELL} max-md:order-3 max-md:text-xs max-md:text-muted`;
+const CELL_STATUS = `${CELL} max-md:order-3 max-md:ml-auto`;
+const CELL_ACTIONS = `${CELL} max-md:order-4 max-md:basis-full max-md:pt-1`;
+
+function Icon({ d }: { d: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      className="h-4 w-4 shrink-0"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={d} />
+    </svg>
+  );
+}
+
+const ICON_BACK = "M10 3.5 5.5 8 10 12.5";
+const ICON_PLUS = "M8 3v10M3 8h10";
+const ICON_EDIT = "M10.5 2.5l3 3L6 13H3v-3z";
+const ICON_DELETE = "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5";
 
 /** Overdue wins over paid-unpaid: danger, then ok, then neutral. */
 function payableBadge(payable: Payable) {
@@ -128,7 +171,7 @@ function PayableDialog({
         </div>
       </form>
       {error ? (
-        <p role="alert" className="mt-2 text-sm text-accent">
+        <p role="alert" className="mt-2 text-sm text-danger">
           {error}
         </p>
       ) : null}
@@ -138,7 +181,7 @@ function PayableDialog({
 
 /**
  * Focused payables route (/finance/payables). The supplier ledger moves out
- * of the long FinancePage into a drill-in page. The OVERDUE badge uses the
+ * of the long FinancePage into a drill-in page. The Overdue badge uses the
  * shared isOverdue ruling (unpaid + past due) and takes precedence over
  * Paid/Unpaid. Lazy route chunk — motion allowed.
  */
@@ -226,126 +269,170 @@ export default function FinancePayablesPage() {
     },
   });
 
-  const columns: Column<Payable>[] = [
-    { key: "label", label: "Label", render: (payable) => payable.label },
-    {
-      key: "amount",
-      label: "Amount",
-      align: "right",
-      render: (payable) => formatPeso(payable.amount_cents),
-    },
-    { key: "due_date", label: "Due date", render: (payable) => payable.due_date },
-    {
-      key: "status",
-      label: "Status",
-      render: (payable) => payableBadge(payable),
-    },
-  ];
-
   const payables = payablesQuery.data ?? [];
   const payableDialogOpen = addOpen || editingPayable !== null;
 
   return (
     <main className="min-h-screen bg-paper text-ink">
       <PageFrame>
-        <Reveal className="flex flex-col gap-3">
-          <p className="label text-xs text-muted">Cafe</p>
-          <Link
-            to="/finance"
-            aria-label="Back to finance"
-            className="back-link self-start"
-          >
-            ← Back to finance
-          </Link>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="page-title">Payables</h1>
-            <Button
-              variant="primary"
-              onClick={() => {
-                setAddError(null);
-                setAddOpen(true);
-              }}
-            >
-              + Add payable
-            </Button>
-          </div>
-          <p className="text-sm text-muted">
-            Suppliers to settle, with overdue first.
-          </p>
+        <Reveal>
+          <PageHeader
+            eyebrow={
+              <Link
+                to="/finance"
+                aria-label="Back to finance"
+                className="-my-2 -ml-2 inline-flex min-h-11 items-center gap-1 rounded-box px-2 hover:text-ink"
+              >
+                <Icon d={ICON_BACK} />
+                Finance
+              </Link>
+            }
+            title="Payables"
+            description="Suppliers to settle, with overdue first."
+            actions={
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setAddError(null);
+                  setAddOpen(true);
+                }}
+              >
+                <Icon d={ICON_PLUS} />
+                Add payable
+              </Button>
+            }
+          />
         </Reveal>
         {actionError ? (
-          <p role="alert" className="text-sm text-accent">
+          <p
+            role="alert"
+            className="rounded-box bg-danger-tint px-4 py-3 text-sm text-danger"
+          >
             {actionError}
           </p>
         ) : null}
         {payablesQuery.isLoading ? (
           <LoadingSkeleton />
         ) : payablesQuery.isError ? (
-          <div className="flex flex-col items-start gap-4 py-16">
-            <p role="alert" className="text-lg">
-              Could not load payables.
-            </p>
-            <Button variant="outline" onClick={() => void payablesQuery.refetch()}>
-              Retry
-            </Button>
-          </div>
+          <Box>
+            <div className="flex flex-col items-start gap-3">
+              <p role="alert" className="text-base font-semibold">
+                Could not load payables.
+              </p>
+              <Button
+                variant="outline"
+                onClick={() => void payablesQuery.refetch()}
+              >
+                Retry
+              </Button>
+            </div>
+          </Box>
         ) : (
-          <DataTable
-            label="Payables"
-            columns={columns}
-            rows={payables}
-            rowKey={(payable) => payable.id}
-            emptyMessage="Nothing to pay right now."
-            renderActions={(payable) =>
-              payable.paid === 0 ? (
-                <>
-                  <Button
-                    variant="outline"
-                    disabled={toggleMutation.isPending}
-                    ariaLabel={`Mark paid for ${payable.label}`}
-                    ariaPressed={false}
-                    onClick={() =>
-                      toggleMutation.mutate({ id: payable.id, next: 1 })
-                    }
-                  >
-                    Mark paid
-                  </Button>
-                  <Button
-                    variant="outline"
-                    ariaLabel={`Edit ${payable.label}`}
-                    onClick={() => {
-                      setEditError(null);
-                      setEditingPayable(payable);
-                    }}
-                  >
-                    Edit
-                  </Button>
-                  <Button
-                    variant="outline"
-                    ariaLabel={`Delete ${payable.label}`}
-                    onClick={() => {
-                      setDeleteError(null);
-                      setDeletingPayable(payable);
-                    }}
-                  >
-                    Delete
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  variant="outline"
-                  disabled={toggleMutation.isPending}
-                  ariaLabel={`Mark unpaid for ${payable.label}`}
-                  ariaPressed
-                  onClick={() =>
-                    toggleMutation.mutate({ id: payable.id, next: 0 })
-                  }
-                >
-                  Mark unpaid
-                </Button>
-              )
-            }
-          />
+          <div className={TABLE_PANEL}>
+            <table aria-label="Payables" className={TABLE}>
+              <thead className="max-md:hidden">
+                <tr className={HEAD_ROW}>
+                  <th scope="col" className={HEAD_CELL}>Label</th>
+                  <th scope="col" className={`${HEAD_CELL} text-right`}>
+                    Amount
+                  </th>
+                  <th scope="col" className={HEAD_CELL}>Due date</th>
+                  <th scope="col" className={HEAD_CELL}>Status</th>
+                  <th scope="col" className={HEAD_CELL}>
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="max-md:block">
+                {payables.length === 0 ? (
+                  <tr className="max-md:block">
+                    <td
+                      colSpan={5}
+                      className="py-8 text-center text-sm text-muted max-md:block"
+                    >
+                      Nothing to pay right now.
+                    </td>
+                  </tr>
+                ) : (
+                  payables.map((payable) => (
+                    <tr key={payable.id} className={ROW}>
+                      <td data-label="Label" className={CELL_TITLE}>
+                        {payable.label}
+                      </td>
+                      <td data-label="Amount" className={CELL_AMOUNT}>
+                        {formatPeso(payable.amount_cents)}
+                      </td>
+                      <td data-label="Due date" className={CELL_META}>
+                        <span className="md:hidden">Due </span>
+                        <span>{payable.due_date}</span>
+                      </td>
+                      <td data-label="Status" className={CELL_STATUS}>
+                        {payableBadge(payable)}
+                      </td>
+                      <td data-label="Actions" className={CELL_ACTIONS}>
+                        <div className="flex items-center justify-end gap-1 max-md:justify-start">
+                          {payable.paid === 0 ? (
+                            <>
+                              <Button
+                                variant="outline"
+                                disabled={toggleMutation.isPending}
+                                ariaLabel={`Mark paid for ${payable.label}`}
+                                ariaPressed={false}
+                                onClick={() =>
+                                  toggleMutation.mutate({
+                                    id: payable.id,
+                                    next: 1,
+                                  })
+                                }
+                              >
+                                Mark paid
+                              </Button>
+                              <span className="flex items-center max-md:ml-auto">
+                                <Button
+                                  variant="ghost"
+                                  className="w-11 px-0"
+                                  ariaLabel={`Edit ${payable.label}`}
+                                  onClick={() => {
+                                    setEditError(null);
+                                    setEditingPayable(payable);
+                                  }}
+                                >
+                                  <Icon d={ICON_EDIT} />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  className="w-11 px-0"
+                                  ariaLabel={`Delete ${payable.label}`}
+                                  onClick={() => {
+                                    setDeleteError(null);
+                                    setDeletingPayable(payable);
+                                  }}
+                                >
+                                  <Icon d={ICON_DELETE} />
+                                </Button>
+                              </span>
+                            </>
+                          ) : (
+                            <Button
+                              variant="outline"
+                              disabled={toggleMutation.isPending}
+                              ariaLabel={`Mark unpaid for ${payable.label}`}
+                              ariaPressed
+                              onClick={() =>
+                                toggleMutation.mutate({ id: payable.id, next: 0 })
+                              }
+                            >
+                              Mark unpaid
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         )}
       </PageFrame>
       {payableDialogOpen ? (

@@ -82,6 +82,25 @@ export interface Dashboard {
   best_sellers_week: BestSeller[];
   /** Top 5 in the calendar month. */
   best_sellers_month: BestSeller[];
+  /** Like-for-like reference totals (voided excluded). */
+  sales_compare?: {
+    yesterday_cents: number;
+    same_day_last_week_cents: number;
+    prev_month_to_date_cents: number;
+  };
+  /** Unpaid, non-voided orders rung up on `date`. */
+  open_orders_today?: { count: number; total_cents: number };
+  /** qty <= low_threshold; `items` = five most depleted. */
+  low_stock?: {
+    count: number;
+    items: Array<{
+      id: number;
+      name: string;
+      unit: string;
+      qty: number;
+      low_threshold: number;
+    }>;
+  };
 }
 
 async function requestJson<T>(url: string): Promise<T> {

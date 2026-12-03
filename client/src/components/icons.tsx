@@ -141,3 +141,22 @@ export function LogoutIcon({ className }: IconProps) {
     </Icon>
   );
 }
+
+/** Bell — due-soon alerts. */
+export function BellIcon({ className }: IconProps) {
+  return (
+    <Icon className={className}>
+      <path d="M5 8.2a5 5 0 0 1 10 0c0 4.3 1.6 5.6 1.6 5.6H3.4S5 12.5 5 8.2Z" />
+      <path d="M8.3 16.4a1.8 1.8 0 0 0 3.4 0" />
+    </Icon>
+  );
+}
+
+/** Plus — quick-add actions. */
+export function PlusIcon({ className }: IconProps) {
+  return (
+    <Icon className={className}>
+      <path d="M10 4v12M4 10h12" />
+    </Icon>
+  );
+}

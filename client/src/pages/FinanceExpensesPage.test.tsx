@@ -117,12 +117,12 @@ describe("FinanceExpensesPage", () => {
     expect(bodyRowText()[1]).toContain("Milk");
   });
 
-  it("+ Add expense opens the dialog and submits postExpense", async () => {
+  it("Add expense opens the dialog and submits postExpense", async () => {
     stubFetch();
     renderPage();
     await screen.findByText("Beans");
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Add expense" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add expense" }));
     const dialog = screen.getByRole("dialog", { name: "Add expense" });
     const form = within(dialog).getByLabelText(
       "Add expense form",
@@ -212,7 +212,7 @@ describe("FinanceExpensesPage", () => {
     stubFetch();
     renderPage();
     await screen.findByText("Beans");
-    fireEvent.click(screen.getByRole("button", { name: "+ Add expense" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add expense" }));
     const amount = screen.getByLabelText("Expense amount in pesos");
     expect(amount.className).toContain("field");
   });

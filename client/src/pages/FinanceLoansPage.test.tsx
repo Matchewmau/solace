@@ -156,8 +156,9 @@ describe("FinanceLoansPage", () => {
     await screen.findByText("BDO");
 
     const owingRow = screen.getByText("BDO").closest("tr") as HTMLElement;
+    // A balance still owed is neutral; overdue is the only danger state.
     expect(within(owingRow).getByText("Outstanding").className).toContain(
-      "text-danger",
+      "text-muted",
     );
 
     const settledRow = screen
@@ -249,7 +250,7 @@ describe("FinanceLoansPage", () => {
     renderPage();
     await screen.findByText("BDO");
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Add loan" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add loan" }));
     const dialog = screen.getByRole("dialog", { name: "Add loan" });
     const form = within(dialog).getByLabelText(
       "Add loan form",
@@ -309,7 +310,7 @@ describe("FinanceLoansPage", () => {
     renderPage();
     await screen.findByText("BDO");
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Add loan" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add loan" }));
     const dialog = screen.getByRole("dialog", { name: "Add loan" });
     const form = within(dialog).getByLabelText(
       "Add loan form",
@@ -443,7 +444,7 @@ describe("FinanceLoansPage", () => {
     renderPage();
     await screen.findByText("BDO");
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Add loan" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add loan" }));
     const dialog = screen.getByRole("dialog", { name: "Add loan" });
     const form = within(dialog).getByLabelText(
       "Add loan form",

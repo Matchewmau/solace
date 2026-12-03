@@ -25,9 +25,9 @@ export function MiniPager({
   if (pageCount <= 1) return null;
 
   return (
-    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-sm">
       <p className="text-xs text-muted">{summary}</p>
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2">
         <Button
           ariaLabel={previousLabel}
           disabled={page <= 1}
@@ -35,7 +35,7 @@ export function MiniPager({
         >
           Previous
         </Button>
-        <p className="text-xs text-muted">
+        <p className="min-w-[5.5rem] text-center text-xs text-muted">
           Page {page} of {pageCount}
         </p>
         <Button

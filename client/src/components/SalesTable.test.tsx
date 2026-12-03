@@ -99,18 +99,30 @@ describe("SalesTable", () => {
     }
   });
 
-  it("carries the corrected row-card classes on tr and td", () => {
+  it("lays each row out as a compact two-column grid on phones", () => {
     render(<SalesTable label="Sales" rows={[row({ id: 1 })]} />);
 
     const tr = document.querySelector("tbody tr");
-    expect(tr?.className).toContain("max-md:block");
-    expect(tr?.className).not.toContain("max-md:flex");
-    const td = tr?.querySelector("td");
-    expect(td?.className).toContain("max-md:flex");
-    expect(td?.className).toContain("max-md:justify-between");
-    expect(td?.className).toContain(
-      "max-md:before:content-[attr(data-label)]",
+    expect(tr?.className).toContain("max-md:grid");
+    expect(tr?.className).toContain("max-md:grid-cols-[minmax(0,1fr)_auto]");
+    const cells = Array.from(tr?.querySelectorAll("td") ?? []);
+    // Date / Time / Payment hide on phones; the Sale # cell carries them.
+    for (const cell of cells.slice(1, 4)) {
+      expect(cell.className).toContain("max-md:hidden");
+    }
+    expect(cells[0].textContent).toContain("06:30 · Cash");
+    // Total sits top-right, status under it.
+    expect(cells[4].className).toContain("max-md:col-start-2");
+    expect(cells[5].className).toContain("max-md:row-start-2");
+  });
+
+  it("can leave the date out of the phone summary line", () => {
+    render(
+      <SalesTable label="Sales" rows={[row({ id: 1 })]} phoneDate={false} />,
     );
+    const first = document.querySelector("tbody tr td");
+    expect(first?.textContent).toContain("06:30 · Cash");
+    expect(first?.textContent).not.toContain("2026-10-17 ·");
   });
 
   it("keeps first-click-descending sort and aria-sort", () => {

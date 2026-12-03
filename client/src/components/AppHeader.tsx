@@ -17,39 +17,52 @@ import {
   type IconProps,
 } from "./icons";
 
-const tabs: Array<{ name: string; to: string; Icon: ComponentType<IconProps> }> =
-  [
-    { name: "Dashboard", to: "/dashboard", Icon: GridIcon },
-    { name: "POS", to: "/pos", Icon: CartIcon },
-    { name: "Guide", to: "/guide", Icon: BookIcon },
-    { name: "Menu", to: "/menu", Icon: CupIcon },
-    { name: "Finance", to: "/finance", Icon: ChartIcon },
-    { name: "Today", to: "/today", Icon: WalletIcon },
-    { name: "History", to: "/history", Icon: ReceiptIcon },
-    { name: "Inventory", to: "/inventory", Icon: BoxIcon },
-  ];
+type Tab = { name: string; to: string; Icon: ComponentType<IconProps> };
+
+/**
+ * Rail groups, in the order the cafe works: the overview, the counter, the
+ * kitchen (what we sell and stock), and the money.
+ */
+const groups: Array<{ name: string; tabs: Tab[] }> = [
+  {
+    name: "Overview",
+    tabs: [{ name: "Dashboard", to: "/dashboard", Icon: GridIcon }],
+  },
+  {
+    name: "Counter",
+    tabs: [
+      { name: "POS", to: "/pos", Icon: CartIcon },
+      { name: "Today", to: "/today", Icon: WalletIcon },
+      { name: "History", to: "/history", Icon: ReceiptIcon },
+    ],
+  },
+  {
+    name: "Kitchen",
+    tabs: [
+      { name: "Menu", to: "/menu", Icon: CupIcon },
+      { name: "Guide", to: "/guide", Icon: BookIcon },
+      { name: "Inventory", to: "/inventory", Icon: BoxIcon },
+    ],
+  },
+  {
+    name: "Money",
+    tabs: [{ name: "Finance", to: "/finance", Icon: ChartIcon }],
+  },
+];
 
 /** The five phone targets: four links + the More trigger. */
-const phoneTabs: Array<{
-  name: string;
-  to: string;
-  Icon: ComponentType<IconProps>;
-}> = [
+const phoneTabs: Tab[] = [
   { name: "Dashboard", to: "/dashboard", Icon: GridIcon },
   { name: "POS", to: "/pos", Icon: CartIcon },
-  { name: "Today", to: "/today", Icon: ReceiptIcon },
-  { name: "Money", to: "/finance", Icon: WalletIcon },
+  { name: "Today", to: "/today", Icon: WalletIcon },
+  { name: "Money", to: "/finance", Icon: ChartIcon },
 ];
 
 /** Overflow pages kept off the phone bar, shown in the More sheet. */
-const moreTabs: Array<{
-  name: string;
-  to: string;
-  Icon: ComponentType<IconProps>;
-}> = [
-  { name: "Guide", to: "/guide", Icon: BookIcon },
-  { name: "Menu", to: "/menu", Icon: CupIcon },
+const moreTabs: Tab[] = [
   { name: "History", to: "/history", Icon: ReceiptIcon },
+  { name: "Menu", to: "/menu", Icon: CupIcon },
+  { name: "Guide", to: "/guide", Icon: BookIcon },
   { name: "Inventory", to: "/inventory", Icon: BoxIcon },
 ];
 
@@ -59,13 +72,11 @@ function isTabActive(pathname: string, to: string): boolean {
 }
 
 /**
- * Global side rail (md and up) on every authed page: a viewport-fixed,
- * full-height frame with the logo in a white tile up top, every tab as an
- * icon-first row (nothing scrolls inside) between it and a pinned Log out.
- * Fixed (not sticky) so it can never scroll away with the page content at
- * tablet or desktop widths; the content column reserves its width. The
- * current page carries a soft accent pill. Logout really logs out.
- * Motion/three-free.
+ * Global side rail (md and up), viewport-fixed and full height so it never
+ * scrolls away. Tablets (md) get a compact 80px icon rail with small labels
+ * so the register keeps its width; desktops (lg) get the full 240px rail
+ * with group names. Logo up top, due alerts and Log out pinned at the
+ * bottom. The current page carries the crema pill. Motion/three-free.
  */
 export function SideNav() {
   const { logout } = useAuth();
@@ -80,43 +91,58 @@ export function SideNav() {
   return (
     <nav
       aria-label="Pages"
-      className="fixed top-0 left-0 hidden h-screen w-52 shrink-0 flex-col items-center gap-4 overflow-hidden bg-ink px-3 py-6 text-paper md:flex lg:w-56"
+      className="fixed top-0 left-0 z-30 hidden h-screen w-20 shrink-0 flex-col gap-5 overflow-hidden bg-ink px-2 py-5 text-paper md:flex lg:w-60 lg:px-4"
     >
-      <img
-        src="/solace-logo.png"
-        alt="Solace Cafe"
-        width={480}
-        height={244}
-        className="h-auto w-24 shrink-0 rounded-box"
-      />
-      <div className="flex w-full flex-col gap-1.5">
-        {tabs.map(({ name, to, Icon: TabIcon }) => {
-          const active = isTabActive(pathname, to);
-          return (
-            <Link
-              key={to}
-              to={to}
-              aria-current={active ? "page" : undefined}
-              className={`press focus-paper flex min-h-11 w-full shrink-0 flex-row items-center gap-3 rounded-box px-3 py-2.5 text-[15px] font-semibold ${
-                active
-                  ? "bg-accent text-paper"
-                  : "text-paper/70 hover:bg-paper/10 hover:text-paper"
-              }`}
-            >
-              <TabIcon className="h-5 w-5 shrink-0" />
-              {name}
-            </Link>
-          );
-        })}
-      </div>
-      <button
-        type="button"
-        onClick={() => void onLogout()}
-        className="press focus-paper mt-auto flex min-h-11 w-full shrink-0 flex-row items-center gap-3 rounded-box px-3 py-2.5 text-[15px] font-semibold text-paper/60 hover:bg-paper/10 hover:text-paper"
+      <Link
+        to="/dashboard"
+        className="focus-paper mx-auto block shrink-0 rounded-box lg:mx-1"
       >
-        <LogoutIcon className="h-5 w-5 shrink-0" />
-        Log out
-      </button>
+        <img
+          src="/solace-logo.png"
+          alt="Solace Cafe"
+          width={480}
+          height={244}
+          className="h-auto w-14 rounded-[8px] lg:w-24"
+        />
+      </Link>
+      <div className="flex w-full flex-col gap-4">
+        {groups.map((group) => (
+          <div key={group.name} className="flex flex-col gap-1">
+            <p className="px-3 text-xs font-medium text-paper/45 max-lg:sr-only">
+              {group.name}
+            </p>
+            {group.tabs.map(({ name, to, Icon: TabIcon }) => {
+              const active = isTabActive(pathname, to);
+              return (
+                <Link
+                  key={to}
+                  to={to}
+                  aria-current={active ? "page" : undefined}
+                  className={`press focus-paper flex min-h-11 w-full shrink-0 items-center rounded-box font-semibold max-lg:flex-col max-lg:gap-1 max-lg:py-2 max-lg:text-[11px] lg:flex-row lg:gap-3 lg:px-3 lg:py-2.5 lg:text-[15px] ${
+                    active
+                      ? "bg-accent text-white"
+                      : "text-paper/75 hover:bg-paper/10 hover:text-paper"
+                  }`}
+                >
+                  <TabIcon className="h-5 w-5 shrink-0" />
+                  {name}
+                </Link>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+      <div className="mt-auto flex w-full flex-col gap-1">
+        <DueAlerts variant="rail" />
+        <button
+          type="button"
+          onClick={() => void onLogout()}
+          className="press focus-paper flex min-h-11 w-full shrink-0 items-center rounded-box font-semibold text-paper/60 hover:bg-paper/10 hover:text-paper max-lg:flex-col max-lg:gap-1 max-lg:py-2 max-lg:text-[11px] lg:flex-row lg:gap-3 lg:px-3 lg:py-2.5 lg:text-[15px]"
+        >
+          <LogoutIcon className="h-5 w-5 shrink-0" />
+          Log out
+        </button>
+      </div>
     </nav>
   );
 }
@@ -129,8 +155,7 @@ const phoneItemInactive = "text-muted hover:text-ink";
 
 /**
  * Phone bottom nav (below md): Dashboard / POS / Today / Money inline, with
- * Guide / Menu / History / Inventory behind a "More pages" sheet. The rail
- * keeps its own logout — the sheet's Log out is additive, not a move. Sits at
+ * History / Menu / Guide / Inventory behind a "More pages" sheet. Sits at
  * `bottom-0` at `--bottom-nav-height` (safe-area aware); content and the POS
  * cart bar reserve the same offset.
  */
@@ -151,7 +176,7 @@ export function BottomNav() {
     <>
       <nav
         aria-label="Primary"
-        className="fixed inset-x-0 bottom-0 z-40 flex h-[var(--bottom-nav-height)] items-stretch border-t border-ink/10 bg-paper pb-[env(safe-area-inset-bottom)] md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 flex h-[var(--bottom-nav-height)] items-stretch border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
       >
         {phoneTabs.map(({ name, to, Icon: TabIcon }) => {
           const active = isTabActive(pathname, to);
@@ -187,7 +212,7 @@ export function BottomNav() {
         onClose={() => setMoreOpen(false)}
         title="More pages"
       >
-        <nav aria-label="More pages" className="flex flex-col gap-1">
+        <nav aria-label="More pages" className="grid grid-cols-2 gap-2">
           {moreTabs.map(({ name, to, Icon: TabIcon }) => {
             const active = isTabActive(pathname, to);
             return (
@@ -196,11 +221,13 @@ export function BottomNav() {
                 to={to}
                 aria-current={active ? "page" : undefined}
                 onClick={() => setMoreOpen(false)}
-                className={`press flex min-h-11 items-center gap-3 rounded-box px-3 text-sm font-semibold hover:bg-ink/[0.04] focus-visible:bg-ink/[0.04] ${
-                  active ? "text-accent" : "text-ink"
+                className={`press flex min-h-14 items-center gap-3 rounded-box border px-3 text-sm font-semibold ${
+                  active
+                    ? "border-accent bg-accent-tint text-accent"
+                    : "border-line bg-surface text-ink hover:bg-ink/[0.03]"
                 }`}
               >
-                <TabIcon className="h-5 w-5 text-muted" />
+                <TabIcon className="h-5 w-5" />
                 {name}
               </Link>
             );
@@ -208,7 +235,7 @@ export function BottomNav() {
           <button
             type="button"
             onClick={() => void onLogout()}
-            className="press flex min-h-11 items-center gap-3 rounded-box px-3 text-left text-sm font-semibold text-muted hover:bg-ink/[0.04] focus-visible:bg-ink/[0.04]"
+            className="press col-span-2 flex min-h-11 items-center justify-center gap-2 rounded-box text-sm font-semibold text-muted hover:bg-ink/[0.04] hover:text-ink"
           >
             <LogoutIcon className="h-5 w-5" />
             Log out
@@ -223,10 +250,12 @@ export function AuthedLayout() {
   return (
     <div className="flex min-h-screen bg-paper text-ink">
       <SideNav />
-      <div className="min-w-0 flex-1 pb-[var(--bottom-nav-height)] md:pb-0 md:pl-52 lg:pl-56">
+      <div className="min-w-0 flex-1 pb-[var(--bottom-nav-height)] md:pb-0 md:pl-20 lg:pl-60">
         <Outlet />
       </div>
-      <DueAlerts />
+      <div className="md:hidden">
+        <DueAlerts variant="phone" />
+      </div>
       <BottomNav />
     </div>
   );

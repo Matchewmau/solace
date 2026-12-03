@@ -34,12 +34,12 @@ export default function SaleDetailDialog({
   return (
     <Dialog open={saleId !== null} onClose={onClose} title={title}>
       {detailQuery.isLoading ? (
-        <p className="mt-4 text-muted" aria-busy="true">
+        <p className="mt-4 text-sm text-muted" aria-busy="true">
           Loading sale…
         </p>
       ) : detailQuery.isError ? (
         <div className="mt-4 flex flex-col items-start gap-4">
-          <p role="alert" className="text-base">
+          <p role="alert" className="text-base text-danger">
             {detailQuery.error instanceof Error
               ? detailQuery.error.message
               : "Could not load this sale."}
@@ -50,60 +50,63 @@ export default function SaleDetailDialog({
               void detailQuery.refetch();
             }}
           >
-            Retry
+            Try again
           </Button>
         </div>
       ) : detailQuery.data ? (
         <div className="mt-2">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="label text-xs text-muted">Solace &middot; Sale</p>
+            <p className="text-sm text-muted">
+              {detailQuery.data.created_at.slice(0, 10)} &middot;{" "}
+              {detailQuery.data.created_at.slice(11, 16)}
+            </p>
             <div className="flex items-center gap-2">
-              {statusBadge(detailQuery.data)}
               <span className="text-sm font-semibold">
                 {detailQuery.data.payment === "cash" ? "Cash" : "GCash"}
               </span>
+              {statusBadge(detailQuery.data)}
             </div>
           </div>
-          <p className="mt-1 text-sm text-muted">
-            {detailQuery.data.created_at.slice(0, 10)} &middot;{" "}
-            {detailQuery.data.created_at.slice(11, 16)}
-          </p>
-          <ul className="mt-5 flex flex-col gap-2">
+          <ul className="mt-4 flex flex-col border-t border-line">
             {detailQuery.data.items.map((line) => (
               <li
                 key={line.id}
-                className="flex items-baseline justify-between gap-4 border-b border-ink/10 pb-2"
+                className="flex items-baseline justify-between gap-4 border-b border-line py-2.5"
               >
-                <span className="text-base font-semibold">
+                <span className="min-w-0 text-base font-medium">
                   {formatVariantLabel(
                     line.menu_item_name ?? `Item #${line.menu_item_id}`,
                     line.variant,
                   )}{" "}
                   × {line.qty}
                 </span>
-                <span className="text-base text-accent">
+                <span className="shrink-0 text-base">
                   {formatPeso(line.unit_price_cents * line.qty)}
                 </span>
               </li>
             ))}
           </ul>
-          <dl className="mt-4 flex flex-col gap-1 text-base">
+          <dl className="mt-4 flex flex-col gap-1.5 text-base">
             <div className="flex items-baseline justify-between gap-4">
               <dt className="font-semibold">Total</dt>
-              <dd className="text-lg font-semibold text-accent">
+              <dd className="figure text-2xl">
                 {formatPeso(detailQuery.data.total_cents)}
               </dd>
             </div>
             {detailQuery.data.payment === "cash" &&
             detailQuery.data.received_cents != null ? (
               <>
-                <div className="flex items-baseline justify-between gap-4">
+                <div className="flex items-baseline justify-between gap-4 text-muted">
                   <dt>Received</dt>
-                  <dd>{formatPeso(detailQuery.data.received_cents)}</dd>
+                  <dd className="text-ink">
+                    {formatPeso(detailQuery.data.received_cents)}
+                  </dd>
                 </div>
-                <div className="flex items-baseline justify-between gap-4">
+                <div className="flex items-baseline justify-between gap-4 text-muted">
                   <dt>Change</dt>
-                  <dd>{formatPeso(detailQuery.data.change_cents ?? 0)}</dd>
+                  <dd className="text-ink">
+                    {formatPeso(detailQuery.data.change_cents ?? 0)}
+                  </dd>
                 </div>
               </>
             ) : null}
