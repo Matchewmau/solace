@@ -34,5 +34,3 @@ export const STAMP_COLUMNS = {
   loan_payments: ["paid_at"],
   salaries: ["paid_at"],
 };
-
-export const TABLE_NAMES = TABLES.map((table) => table.name);

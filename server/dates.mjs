@@ -74,14 +74,6 @@ export function nextDueDate(date, frequency, dueDay) {
   return clampedDate(year, month + 1, anchor);
 }
 
-export function addFrequency(date, frequency) {
-  if (frequency === "weekly") return addDays(date, 7);
-  const year = Number(date.slice(0, 4));
-  const month = Number(date.slice(5, 7));
-  const day = Number(date.slice(8, 10));
-  return clampedDate(year, month + 1, day);
-}
-
 export function isValidDateString(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return false;

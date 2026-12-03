@@ -1,7 +1,7 @@
 /**
  * Same-origin sales API for POS checkout.
- * Payload is exactly {payment, items, paid} — paid rides along as 0|1
- * (open item #2: method + total only; paid tracks settlement, not method).
+ * POST payload: {payment, items, paid, client_key?}. paid rides along as
+ * 0|1 (settlement, not method); client_key makes a retried Done idempotent.
  * Relative URLs only — no CDN, no runtime fetches outside /api.
  * Every call sends the session cookie and a 401 clears the session so the
  * route guard lands on /login. Non-2xx answers reject with ApiError (HTTP
@@ -67,7 +67,7 @@ export interface SaleSummary {
   gcash_total_cents: number;
   sale_count: number;
   voided_count: number;
-  /** Next Order # for the UTC date (day row count + 1, voided included). */
+  /** Next Order # for the Manila business date (last allocated + 1). */
   next_order_number: number;
 }
 

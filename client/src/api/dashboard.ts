@@ -21,7 +21,7 @@ export interface UpcomingDue {
   due: string;
   /** true when the due date is before the resolved dashboard date. */
   overdue?: boolean;
-  /** UTC calendar days from the resolved date (0 = today, negative = overdue). */
+  /** Calendar days from the resolved date (0 = today, negative = overdue). */
   days_until: number;
 }
 

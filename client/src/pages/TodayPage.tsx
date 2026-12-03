@@ -16,7 +16,7 @@ import SalesTable from "../components/SalesTable";
 import { Badge, Button, EmptyState, PageFrame, StatChip } from "../components/ui";
 
 /**
- * Today's UTC-date sales popup page. Rows carry Void/Unvoid only — zero
+ * Today's sales page (Manila business day). Rows carry Void/Unvoid only — zero
  * Mark paid / Mark unpaid buttons: settlement lives exclusively in the
  * Order Details confirmation button on /pos.
  *

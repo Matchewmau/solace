@@ -1,9 +1,11 @@
 // Usage:
 //   node tools/smoke-test.mjs https://your-app.vercel.app
 //   node tools/smoke-test.mjs https://your-app.vercel.app --write
-// Env: SOLACE_USER, SOLACE_PASS.
+// Env: SOLACE_USER, SOLACE_PASS (for production:
+//   node --env-file=.env.production.local tools/smoke-test.mjs <url>).
 // Without --write it only reads. With --write it creates one unpaid cash sale,
-// checks it, then deletes it. Run only against the pre-cutover copy.
+// checks it, then deletes it; that uses up one Order # for the day, so on
+// production run --write only while the cafe is closed.
 
 const base = (process.argv[2] ?? process.env.SOLACE_URL ?? "").replace(/\/$/, "");
 const write = process.argv.includes("--write");

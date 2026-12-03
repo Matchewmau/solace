@@ -42,6 +42,5 @@ export function convertPlaceholders(sql) {
 export function isConstraintViolation(err) {
   const code = err?.code;
   if (typeof code !== "string") return false;
-  if (code.startsWith("SQLITE_CONSTRAINT")) return true;
   return /^23\d{3}$/.test(code);
 }

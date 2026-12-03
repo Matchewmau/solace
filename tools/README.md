@@ -1,7 +1,7 @@
 # Solace data tools
 
 Every tool that touches the cloud database reads `DATABASE_URL` from
-`.env.production.local` (via the `npm run db:*` scripts). Keep production
+`.env.production.local` (via the `npm run db:*` and `backup:cloud` scripts). Keep production
 credentials there, never in `.env.local`, so local development can never point
 at production by accident. Both files are git- and Vercel-ignored.
 
@@ -66,31 +66,13 @@ npm run db:import -- <snapshot.json> --confirm=<project-ref>
 
   Any mismatch rolls the whole import back.
 
-## LAN cutover (SQLite -> Supabase)
+## LAN cutover
 
-1. **Freeze the LAN app.** No more sales on it from this point.
-2. **Export from the LAN database** (laptop, `main` checkout). Copy
-   `tools/export-sqlite.mjs`, `tools/snapshot.mjs` and `tools/tables.mjs` into
-   that checkout, then run:
-
-   ```powershell
-   node tools/export-sqlite.mjs
-   ```
-
-   It reads `server/data/solace.db` (or a path argument or `SOLACE_DB`)
-   without writing to it, and creates a `time_basis: "utc"` snapshot.
-
-   Alternatively, from an older full JSON export, convert it and dry-run it
-   locally. The output must be outside the repository:
-
-   ```powershell
-   npm run db:convert-lan -- <solace-full.json> <outside-repo>\solace-snapshot.json
-   ```
-
-3. Back up the cloud database: `npm run backup:cloud`.
-4. Apply the migrations: `npm run db:migrate -- --yes`.
-5. Import: `npm run db:import -- <snapshot.json> --confirm=<project-ref>`.
-6. Smoke-test the deployed app: `npm run smoke -- https://<your-app>`.
+Done. The cafe moved from the LAN/SQLite app to Vercel + Supabase in
+November 2026. The original LAN export is archived outside the repository,
+and the LAN-only export/convert tools were removed (they remain in git history
+before this commit). Snapshots with `time_basis: "utc"` still import
+correctly, so pre-migration backups stay restorable.
 
 ## Smoke test
 

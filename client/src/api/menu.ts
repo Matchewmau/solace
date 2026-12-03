@@ -1,5 +1,5 @@
 /**
- * Same-origin menu API fetchers for the LAN tablet build.
+ * Same-origin menu API fetchers.
  * Relative URLs only — no CDN, no runtime fetches outside /api.
  * Sends the session cookie; a 401 clears the session so the route guard
  * lands on /login.

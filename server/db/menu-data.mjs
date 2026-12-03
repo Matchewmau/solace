@@ -1,7 +1,7 @@
 // Menu source of truth (binding for seed + tests).
 // Prices in INTEGER cents, PHP. All drinks 16 oz (display fact, not a column).
 // Soda is 50 PHP (owner correction; the PDF shows 60).
-// Dark Mocha is kept as an INACTIVE Coffee item (recipe lands in Task 9).
+// Dark Mocha is kept as an INACTIVE Coffee item (its recipe is in recipe-data.mjs).
 // Food (Siomai/Fries, 50 PHP each) carries variants, has no guides, sorts last.
 // cost_cents unknown — left 0, never invented.
 export const MENU = [

@@ -197,10 +197,9 @@ export default function PosPage() {
     setCartOpen(false);
   });
 
-  // UTC-date order header (Task 8): the day boundary is the UTC calendar
-  // date, matching GET /api/sales/summary. Shop hours 2pm-10pm PHT always
-  // fall inside one UTC date, so UTC prefix filtering is exact. Today and
-  // History live on their own pages (/today, /history) now.
+  // Order header date: the Manila business day, matching GET
+  // /api/sales/summary. useBusinessDay re-checks it every minute and on
+  // focus, so the header turns over at Manila midnight.
   const today = useBusinessDay();
   const queryClient = useQueryClient();
 

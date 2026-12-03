@@ -86,8 +86,7 @@ so:
 2. `npm run backup:cloud`
 3. `npm run db:migrate` (dry run), then `npm run db:migrate -- --yes`
 4. Push `deploy` right away, and wait for Vercel to finish the deployment.
-5. `npm run smoke -- https://<your-app>`, using the credentials in
-   `.env.production.local`.
+5. `node --env-file=.env.production.local tools/smoke-test.mjs https://<your-app>`
 
 Why the order matters for 0002/0003:
 
@@ -135,8 +134,9 @@ every existing session. Sessions last 14 days.
 - API responses are `Cache-Control: no-store`.
 - State-changing API requests must be `application/json`. Bodies are capped
   at 100 kB and compressed bodies are refused.
-- Login is throttled: after 5 failures from one IP in 15 minutes (or 50 in
-  total) it answers 429 for the rest of the window.
+- Login is throttled per IP: more than 5 attempts in 15 minutes answers 429
+  for the rest of the window (a successful login resets the count). There is
+  no global cap, so failures elsewhere can never lock the owner out.
 - `/api/health` checks the database with a 2-second timeout. Point an uptime
   monitor at it.
 
@@ -163,8 +163,8 @@ If you'd rather create the bucket yourself, use the Supabase dashboard:
 Storage, New bucket, `solace-backups`, Public **off**. To restore, download a
 backup from the bucket and follow "Import / restore" in `tools/README.md`.
 
-See `tools/README.md` for the cutover export, import, restore, migration and
-manual cloud backup commands.
+See `tools/README.md` for the import, restore, migration and manual cloud
+backup commands.
 
 Manual cloud backup from this checkout:
 

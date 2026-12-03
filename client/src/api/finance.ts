@@ -11,7 +11,7 @@ export interface Bill {
   id: number;
   name: string;
   amount_cents: number;
-  /** UTC due date (YYYY-MM-DD); the schedule source of truth. */
+  /** Due date (YYYY-MM-DD); the schedule source of truth. */
   due_date: string;
   /** @deprecated Compatibility mirror of the day-of-month in due_date. */
   due_day: number;
@@ -24,7 +24,7 @@ export interface Bill {
   /** Bill that spawned this occurrence; null for the series head. */
   source_bill_id: number | null;
   paid: number;
-  /** UTC stamp when settled; null while unpaid. */
+  /** Manila wall-time stamp when settled; null while unpaid. */
   paid_at?: string | null;
 }
 
@@ -41,7 +41,7 @@ export interface Salary {
   name: string;
   amount_cents: number;
   note: string;
-  /** UTC stamp when the payout was logged; set by the server. */
+  /** Manila wall-time stamp when the payout was logged; set by the server. */
   paid_at: string;
 }
 
@@ -51,7 +51,7 @@ export interface Payable {
   amount_cents: number;
   due_date: string;
   paid: number;
-  /** UTC stamp when settled; null while unpaid. */
+  /** Manila wall-time stamp when settled; null while unpaid. */
   paid_at?: string | null;
 }
 
@@ -61,7 +61,7 @@ export interface Loan {
   principal_cents: number;
   balance_cents: number;
   installment_cents: number;
-  /** UTC due date (YYYY-MM-DD); the schedule source of truth. */
+  /** Due date (YYYY-MM-DD); the schedule source of truth. */
   due_date: string;
   /** @deprecated Compatibility mirror of the day-of-month in due_date. */
   due_day: number;
@@ -123,7 +123,7 @@ import { manilaToday } from "../lib/dates";
 
 /**
  * OVERDUE badge rule, mirrors GET /api/payables?overdue=1:
- * unpaid AND due_date < today-UTC.
+ * unpaid AND due_date < today (Manila).
  */
 export function isOverdue(
   payable: Pick<Payable, "due_date" | "paid">,

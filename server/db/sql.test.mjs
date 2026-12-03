@@ -32,8 +32,8 @@ describe("isConstraintViolation", () => {
     }
   });
 
-  it("recognizes legacy SQLite errors and ignores others", () => {
-    expect(isConstraintViolation({ code: "SQLITE_CONSTRAINT_UNIQUE" })).toBe(true);
+  it("ignores non-Postgres error codes", () => {
+    expect(isConstraintViolation({ code: "SQLITE_CONSTRAINT_UNIQUE" })).toBe(false);
     expect(isConstraintViolation({ code: "ECONNREFUSED" })).toBe(false);
     expect(isConstraintViolation(null)).toBe(false);
   });

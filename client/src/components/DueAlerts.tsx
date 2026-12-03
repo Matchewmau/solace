@@ -14,7 +14,7 @@ import { formatPeso } from "../lib/formatPeso";
  * the motion and three packages (the app shell is on the eager chunk).
  *
  * POS starts collapsed to keep the register clear; every other route starts
- * expanded. Per-alert dismissals live for the current UTC day only, and the
+ * expanded. Per-alert dismissals live for the current Manila business day only, and the
  * server's cycle key (kind:id:due_date) makes the next recurrence re-alert.
  */
 
@@ -38,7 +38,7 @@ interface Dismissals {
   keys: string[];
 }
 
-/** Stored keys are only valid for the UTC day that dismissed them. */
+/** Stored keys are only valid for the business day that dismissed them. */
 function readDismissed(): Dismissals {
   try {
     const raw = localStorage.getItem(DISMISS_KEY);

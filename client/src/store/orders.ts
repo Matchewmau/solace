@@ -3,15 +3,15 @@
  *
  * Open rail tabs carry temporary local labels (`Order #<tempNo>`) that are
  * never posted to /api/sales. Pressing Done POSTs once and binds the tab to
- * its database daily number (`Order #<daily_seq>`, allocated per UTC date
+ * its database daily number (`Order #<daily_seq>`, allocated per Manila business date
  * inside the sale transaction) plus the returned sale.
  *
- * Tabs persist to localStorage with the UTC date. A stored date older than
+ * Tabs persist to localStorage with the Manila business date. A stored date older than
  * today starts a fresh day (single empty temp); empty temps (no lines, no
  * sale) are reaped on load and whenever a new order is added, so mistaken
  * empties never POST and never accumulate.
  *
- * The open rail carries its UTC day in `day`. If the day turns while a tab is
+ * The open rail carries its Manila business day in `day`. If the day turns while a tab is
  * open, the first write resets the rail to one fresh temp and raises
  * `rolloverCue` (cleared by `dismissRolloverCue`), so the POS can explain the
  * reset. Tabs holding an unpaid, unvoided server sale survive the rollover
@@ -75,7 +75,7 @@ export interface Order {
 interface OrdersState {
   orders: Order[];
   activeKey: string;
-  /** UTC date (YYYY-MM-DD) the open rail belongs to. */
+  /** Manila business date (YYYY-MM-DD) the open rail belongs to. */
   day: string;
   /** Set when a stale day reset the rail; cleared by dismissRolloverCue. */
   rolloverCue: boolean;
@@ -385,7 +385,7 @@ const initial =
   loadOrdersSnapshot(readStoredSnapshot(), manilaToday()) ?? defaultOrdersState();
 
 /**
- * Day-guard middleware: every write checks the rail's UTC day first. When the
+ * Day-guard middleware: every write checks the rail's Manila business day first. When the
  * rail belongs to an older day, it first rolls over (held unpaid sales kept
  * with `fromDay`, one fresh empty temp, `day = manilaToday()`,
  * `rolloverCue: true`) and then applies the original write. A keyed edit
@@ -603,7 +603,7 @@ const createOrdersState: StateCreator<OrdersState, [], []> = (set) => ({
 
 export const useOrders = create<OrdersState>()(withDayGuard(createOrdersState));
 
-// Persist every change (orders + activeKey + UTC day) for refresh safety.
+// Persist every change (orders + activeKey + business day) for refresh safety.
 useOrders.subscribe((state) => {
   persistSnapshot(state);
 });

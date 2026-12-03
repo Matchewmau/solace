@@ -58,8 +58,8 @@ export function createApp({ db, config, fetch: fetchImpl = globalThis.fetch }) {
     return sendError(res, 401, "auth required");
   });
 
-  // Domain route registrations are inserted HERE by Tasks 7-14, before the
-  // 404 handler. Never append them after app.use("/api", 404).
+  // Domain routes go HERE: after the session gate, before the /api 404
+  // handler. Never append them after app.use("/api", 404).
   registerMenuRoutes(app, { db });
   registerSalesRoutes(app, { db });
   registerRecipesRoutes(app, { db });

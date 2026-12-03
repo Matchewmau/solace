@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { createPgliteDb } from "../server/db/pglite.mjs";
 import { importSnapshot, projectRefFor } from "./import-supabase.mjs";
-import { isInside, lanExportToSnapshot } from "./convert-lan-export.mjs";
 import { exportPostgres } from "./export-supabase.mjs";
 import { normalizeSnapshot, utcStampToManila, validateSnapshot } from "./snapshot.mjs";
 import { TABLES } from "./tables.mjs";
@@ -162,30 +161,7 @@ describe("snapshot round trip", () => {
     ).toBe("abcd1234");
     expect(projectRefFor("postgresql://u:p@localhost:5432/solace")).toBe("localhost");
   });
-  it("converts a LAN export (SQLite columns, UTC stamps) into an importable snapshot", async () => {
-    const snapshot = await exportPostgres(source.db);
-    const raw = { exported_at: "2026-11-23T13:24:00.192Z", tables: {} };
-    for (const table of TABLES) {
-      raw.tables[table.name] = snapshot.tables[table.name].rows.map((row) => {
-        const { has_variants, client_key, cycle_paid_cents, ...lan } = row;
-        return lan;
-      });
-    }
-    const converted = lanExportToSnapshot(raw);
-    expect(converted).toMatchObject({ time_basis: "utc", source: "sqlite", exported_at: raw.exported_at });
-    const report = await importSnapshot(target.db, converted);
-    expect(report.converted_from_utc).toBe(true);
-    const sale = await target.db.get("select created_at from sales order by id limit 1");
-    expect(sale.created_at).toBe("2026-11-10 22:00:00");
-    expect(() => lanExportToSnapshot({ tables: {} })).toThrow(/missing table: categories/);
-  });
 
-  it("refuses converter output paths inside the repository", () => {
-    expect(isInside("/repo/export", "/repo")).toBe(true);
-    expect(isInside("/repo", "/repo")).toBe(true);
-    expect(isInside("/elsewhere/out", "/repo")).toBe(false);
-    expect(isInside("/repo-two", "/repo")).toBe(false);
-  });
   it("backs up a database that predates migrations 0002/0003 as UTC without the new columns", async () => {
     const legacy = await createPgliteDb({
       schemaPath: new URL("../supabase/migrations/0001_init.sql", import.meta.url),

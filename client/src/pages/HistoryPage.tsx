@@ -33,7 +33,7 @@ function liveCountTotal(rows: SaleRow[]): { count: number; total: number } {
 }
 
 /**
- * Read-only past-sales ledger (everything before today's UTC date).
+ * Read-only past-sales ledger (everything before today's Manila business date).
  * No Mark paid, no Mark unpaid, no Void/Unvoid, no line editing — the
  * table is sortable but never alterable.
  *
