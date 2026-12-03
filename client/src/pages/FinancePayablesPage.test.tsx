@@ -9,8 +9,9 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import FinancePayablesPage from "./FinancePayablesPage";
-import { manilaToday } from "../api/finance";
+import { formatMonth, formatShortDate, manilaToday } from "../api/finance";
 import { setSessionState } from "../lib/auth";
+import { formatPeso } from "../lib/formatPeso";
 import type { Payable } from "../api/finance";
 
 afterEach(() => {
@@ -47,6 +48,16 @@ const payables: Payable[] = [
     amount_cents: 30000,
     due_date: shiftedDay(-1),
     paid: 1,
+    paid_at: `${shiftedDay(-1)} 09:30:00`,
+  },
+  {
+    // Settled before payment dates were recorded: counts in no month.
+    id: 4,
+    label: "Legacy Supplier",
+    amount_cents: 54000,
+    due_date: shiftedDay(-5),
+    paid: 1,
+    paid_at: null,
   },
 ];
 
@@ -78,7 +89,8 @@ function stubFetch() {
     if (payableMatch && init?.method === "PATCH") {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       const payable = payables.find((p) => p.id === Number(payableMatch[1]));
-      if (Object.keys(body).length === 1 && "paid" in body) {
+      // Pay/unpay/re-date bodies carry only paid and paid_on.
+      if (Object.keys(body).every((key) => key === "paid" || key === "paid_on")) {
         patched.push({ url: u, body });
       } else {
         edited.push({ url: u, body });
@@ -135,12 +147,15 @@ describe("FinancePayablesPage", () => {
       .getByText("Settled Supplier")
       .closest("tr") as HTMLElement;
     expect(within(settledRow).queryByText("Overdue")).toBeNull();
+    // Paid rows show their payment day so the ledger can be checked.
     expect(
-      within(settledRow).getByText("Paid", { selector: "span" }).className,
+      within(settledRow).getByText(`Paid ${formatShortDate(shiftedDay(-1))}`, {
+        selector: "span",
+      }).className,
     ).toContain("text-ok");
   });
 
-  it("toggles a payable via patchPayablePaid", async () => {
+  it("Mark paid asks for the paid-on day (today by default) and sends it", async () => {
     stubFetch();
     renderPage();
     await screen.findByText("Overdue Supplier");
@@ -148,11 +163,120 @@ describe("FinancePayablesPage", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Mark paid for Future Supplier" }),
     );
+    const dialog = screen.getByRole("dialog", {
+      name: "Mark Future Supplier paid",
+    });
+    const paidOn = within(dialog).getByLabelText(/^Paid on/) as HTMLInputElement;
+    expect(paidOn.value).toBe(manilaToday());
+    // Not overdue yet: no due-date shortcut.
+    expect(
+      within(dialog).queryByRole("button", { name: /^Use due date/ }),
+    ).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mark paid" }));
 
     await vi.waitFor(() => {
       expect(patched).toHaveLength(1);
     });
-    expect(patched[0]).toEqual({ url: "/api/payables/2", body: { paid: 1 } });
+    expect(patched[0]).toEqual({
+      url: "/api/payables/2",
+      body: { paid: 1, paid_on: manilaToday() },
+    });
+  });
+
+  it("an overdue payable offers a one-tap Use due date", async () => {
+    stubFetch();
+    renderPage();
+    await screen.findByText("Overdue Supplier");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Mark paid for Overdue Supplier" }),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Mark Overdue Supplier paid",
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: `Use due date (${formatShortDate(shiftedDay(-1))})`,
+      }),
+    );
+    fireEvent.submit(within(dialog).getByLabelText("Payment date form"));
+
+    await vi.waitFor(() => expect(patched).toHaveLength(1));
+    expect(patched[0]).toEqual({
+      url: "/api/payables/1",
+      body: { paid: 1, paid_on: shiftedDay(-1) },
+    });
+  });
+
+  it("refuses a paid-on day after today without patching", async () => {
+    stubFetch();
+    renderPage();
+    await screen.findByText("Future Supplier");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Mark paid for Future Supplier" }),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Mark Future Supplier paid",
+    });
+    fireEvent.change(within(dialog).getByLabelText(/^Paid on/), {
+      target: { value: shiftedDay(1) },
+    });
+    fireEvent.submit(within(dialog).getByLabelText("Payment date form"));
+    expect(
+      await within(dialog).findByText("Paid on cannot be after today."),
+    ).toBeDefined();
+    expect(patched).toHaveLength(0);
+  });
+
+  it("flags a paid payable with no date and lets the user set it", async () => {
+    stubFetch();
+    renderPage();
+    await screen.findByText("Legacy Supplier");
+
+    const row = screen.getByText("Legacy Supplier").closest("tr") as HTMLElement;
+    expect(within(row).getByText("Paid, date missing").className).toContain(
+      "text-warn",
+    );
+    fireEvent.click(
+      within(row).getByRole("button", { name: "Set paid date for Legacy Supplier" }),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Set paid date for Legacy Supplier",
+    });
+    fireEvent.change(within(dialog).getByLabelText(/^Paid on/), {
+      target: { value: shiftedDay(-3) },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save date" }));
+
+    await vi.waitFor(() => expect(patched).toHaveLength(1));
+    expect(patched[0]).toEqual({
+      url: "/api/payables/4",
+      body: { paid_on: shiftedDay(-3) },
+    });
+  });
+
+  it("Mark unpaid confirms first and names the month it leaves", async () => {
+    stubFetch();
+    renderPage();
+    await screen.findByText("Settled Supplier");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Mark unpaid for Settled Supplier" }),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Mark Settled Supplier unpaid",
+    });
+    expect(
+      within(dialog).getByText(
+        `Mark unpaid? This removes the ${formatPeso(30000)} payment from ${formatMonth(shiftedDay(-1))}.`,
+      ),
+    ).toBeDefined();
+    expect(patched).toHaveLength(0);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mark unpaid" }));
+
+    await vi.waitFor(() => expect(patched).toHaveLength(1));
+    expect(patched[0]).toEqual({ url: "/api/payables/3", body: { paid: 0 } });
   });
 
   it("shows edit/delete only while unpaid and mark unpaid when settled", async () => {

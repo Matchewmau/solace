@@ -10,7 +10,7 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import FinanceSalariesPage from "./FinanceSalariesPage";
 import { setSessionState } from "../lib/auth";
-import type { Salary } from "../api/finance";
+import { manilaToday, type Salary } from "../api/finance";
 
 afterEach(() => {
   cleanup();
@@ -118,8 +118,10 @@ describe("FinanceSalariesPage", () => {
     const form = within(dialog).getByLabelText(
       "Add salary form",
     ) as HTMLFormElement;
-    // Salaries are server-stamped; the form never asks for a date.
-    expect(form.querySelector('input[name="date"]')).toBeNull();
+    // The payout day defaults to today and can never be in the future.
+    const paidOn = within(form).getByLabelText(/^Paid on/) as HTMLInputElement;
+    expect(paidOn.value).toBe(manilaToday());
+    expect(paidOn.max).toBe(manilaToday());
 
     fireEvent.change(
       form.querySelector('input[name="name"]') as HTMLInputElement,
@@ -139,8 +141,68 @@ describe("FinanceSalariesPage", () => {
     });
     expect(posted[0]).toEqual({
       url: "/api/salaries",
-      body: { name: "Cara", amount_cents: 125000, note: "Payout" },
+      body: {
+        name: "Cara",
+        amount_cents: 125000,
+        note: "Payout",
+        paid_on: manilaToday(),
+      },
     });
+  });
+
+  it("logs a catch-up salary on an earlier paid-on day", async () => {
+    stubFetch();
+    renderPage();
+    await screen.findByText("Ana");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add salary" }));
+    const form = within(
+      screen.getByRole("dialog", { name: "Add salary" }),
+    ).getByLabelText("Add salary form") as HTMLFormElement;
+    fireEvent.change(within(form).getByLabelText("Salary name"), {
+      target: { value: "Dan" },
+    });
+    fireEvent.change(within(form).getByLabelText("Salary amount in pesos"), {
+      target: { value: "800" },
+    });
+    fireEvent.change(within(form).getByLabelText(/^Paid on/), {
+      target: { value: "2026-11-29" },
+    });
+    expect(within(form).getByText(/Counts in November/)).toBeDefined();
+    fireEvent.submit(form);
+
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].body).toEqual({
+      name: "Dan",
+      amount_cents: 80000,
+      note: "",
+      paid_on: "2026-11-29",
+    });
+  });
+
+  it("refuses a paid-on day after today without posting", async () => {
+    stubFetch();
+    renderPage();
+    await screen.findByText("Ana");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add salary" }));
+    const dialog = screen.getByRole("dialog", { name: "Add salary" });
+    const form = within(dialog).getByLabelText("Add salary form") as HTMLFormElement;
+    fireEvent.change(within(form).getByLabelText("Salary name"), {
+      target: { value: "Eve" },
+    });
+    fireEvent.change(within(form).getByLabelText("Salary amount in pesos"), {
+      target: { value: "100" },
+    });
+    fireEvent.change(within(form).getByLabelText(/^Paid on/), {
+      target: { value: "2999-01-01" },
+    });
+    fireEvent.submit(form);
+
+    expect(
+      await within(dialog).findByText("Paid on must be today or an earlier day."),
+    ).toBeDefined();
+    expect(posted).toHaveLength(0);
   });
 
   it("keeps salary payouts locked and explains why", async () => {
@@ -165,7 +227,7 @@ describe("FinanceSalariesPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Add salary" }));
     const dialog = screen.getByRole("dialog", { name: "Add salary" });
-    for (const label of ["Name", "Amount (₱)", "Note (optional)"]) {
+    for (const label of ["Name", "Amount (₱)", "Paid on", "Note (optional)"]) {
       expect(within(dialog).getByText(label)).toBeDefined();
     }
     expect(within(dialog).getByLabelText("Salary name")).toBeDefined();

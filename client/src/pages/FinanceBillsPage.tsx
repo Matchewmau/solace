@@ -4,8 +4,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   deleteBill,
   fetchBills,
+  formatMonth,
+  formatShortDate,
+  isPaidDateMissing,
   patchBill,
   patchBillPaid,
+  patchBillPaidOn,
   postBill,
   manilaToday,
   type Bill,
@@ -21,7 +25,7 @@ import {
   TABLE_PANEL,
 } from "../components/tableStyles";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { Dialog } from "../components/Dialog";
+import { Dialog, DialogActions } from "../components/Dialog";
 import { Field } from "../components/Field";
 import { Badge, Box, Button, PageFrame, PageHeader } from "../components/ui";
 
@@ -243,6 +247,120 @@ function BillDialog({
 }
 
 /**
+ * The pay-date step, used by "Mark paid" and by "Set paid date" on a paid
+ * row whose date was never recorded. One "Paid on" field (today by default,
+ * never after today) and, for a bill past its due date, a one-tap "Use due
+ * date". Money out counts in the month of this date.
+ */
+function PaidOnDialog({
+  bill,
+  mode,
+  pending,
+  error,
+  onClose,
+  onSubmit,
+}: {
+  bill: Bill;
+  mode: "pay" | "date";
+  pending: boolean;
+  error: string | null;
+  onClose: () => void;
+  onSubmit: (paidOn: string) => void;
+}) {
+  const today = manilaToday();
+  const [paidOn, setPaidOn] = useState(today);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const offerDueDate = bill.due_date < today;
+  const dueLabel = formatShortDate(bill.due_date, today);
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={mode === "pay" ? `Mark ${bill.name} paid` : `Set paid date for ${bill.name}`}
+    >
+      <form
+        aria-label="Payment date form"
+        className="flex flex-col gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) {
+            setLocalError("Pick the day it was paid.");
+            return;
+          }
+          if (paidOn > today) {
+            setLocalError("Paid on cannot be after today.");
+            return;
+          }
+          setLocalError(null);
+          onSubmit(paidOn);
+        }}
+      >
+        <p className="text-base text-ink/80">
+          {formatPeso(bill.amount_cents)}, due {dueLabel}
+        </p>
+        <Field
+          label="Paid on"
+          hint={`Counts in ${formatMonth(paidOn || today, today)} spending.`}
+          error={localError}
+        >
+          <input
+            name="paid_on"
+            type="date"
+            required
+            max={today}
+            value={paidOn}
+            onChange={(event) => setPaidOn(event.target.value)}
+            className="field"
+          />
+        </Field>
+        {offerDueDate ? (
+          <div className="flex">
+            <Button
+              variant="outline"
+              ariaPressed={paidOn === bill.due_date}
+              onClick={() => {
+                setLocalError(null);
+                setPaidOn(bill.due_date);
+              }}
+            >
+              Use due date ({dueLabel})
+            </Button>
+          </div>
+        ) : null}
+        {error ? (
+          <p
+            role="alert"
+            className="rounded-box bg-danger-tint px-3 py-2 text-sm text-danger"
+          >
+            {error}
+          </p>
+        ) : null}
+        <DialogActions>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" disabled={pending} loading={pending}>
+            {mode === "pay" ? "Mark paid" : "Save date"}
+          </Button>
+        </DialogActions>
+      </form>
+    </Dialog>
+  );
+}
+
+/** "Mark unpaid?" copy: names the amount and the month it leaves. */
+function unpayMessage(bill: Bill, nextCycle: Bill | undefined): string {
+  const amount = formatPeso(bill.amount_cents);
+  const removes = bill.paid_at
+    ? `This removes the ${amount} payment from ${formatMonth(bill.paid_at)}.`
+    : `This removes the ${amount} payment.`;
+  const next =
+    nextCycle !== undefined && nextCycle.paid === 0
+      ? ` The next occurrence (due ${formatShortDate(nextCycle.due_date)}) is removed too.`
+      : "";
+  return `Mark unpaid? ${removes}${next}`;
+}
+
+/**
  * Focused bills route (/finance/bills). Bills, their recurring schedule, and
  * paid status move out of the long FinancePage into a drill-in page with a
  * responsive ledger table (row cards on phones), row actions, and a shared
@@ -257,7 +375,12 @@ export default function FinanceBillsPage() {
   const [deletingBill, setDeletingBill] = useState<Bill | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [paying, setPaying] = useState<{ bill: Bill; mode: "pay" | "date" } | null>(
+    null,
+  );
+  const [payError, setPayError] = useState<string | null>(null);
+  const [unpayingBill, setUnpayingBill] = useState<Bill | null>(null);
+  const [unpayError, setUnpayError] = useState<string | null>(null);
 
   const billsQuery = useQuery({ queryKey: ["bills"], queryFn: fetchBills });
 
@@ -267,18 +390,39 @@ export default function FinanceBillsPage() {
     }
   }
 
-  const toggleMutation = useMutation({
-    mutationFn: ({ id, next }: { id: number; next: 0 | 1 }) =>
-      patchBillPaid(id, next),
+  // Paying stamps the chosen day; "date" mode only re-dates a paid row.
+  const payMutation = useMutation({
+    mutationFn: ({
+      id,
+      paidOn,
+      mode,
+    }: {
+      id: number;
+      paidOn: string;
+      mode: "pay" | "date";
+    }) => (mode === "pay" ? patchBillPaid(id, 1, paidOn) : patchBillPaidOn(id, paidOn)),
     onSuccess: () => {
-      setActionError(null);
+      setPayError(null);
+      setPaying(null);
       invalidateFinanceQueries();
     },
     onError: (error) => {
-      setActionError(
-        error instanceof Error
-          ? error.message
-          : "Could not update that bill.",
+      setPayError(
+        error instanceof Error ? error.message : "Could not update that bill.",
+      );
+    },
+  });
+
+  const unpayMutation = useMutation({
+    mutationFn: (id: number) => patchBillPaid(id, 0),
+    onSuccess: () => {
+      setUnpayError(null);
+      setUnpayingBill(null);
+      invalidateFinanceQueries();
+    },
+    onError: (error) => {
+      setUnpayError(
+        error instanceof Error ? error.message : "Could not update that bill.",
       );
     },
   });
@@ -286,7 +430,6 @@ export default function FinanceBillsPage() {
   const addMutation = useMutation({
     mutationFn: (input: BillInput) => postBill(input),
     onSuccess: () => {
-      setActionError(null);
       setAddError(null);
       setAddOpen(false);
       invalidateFinanceQueries();
@@ -328,6 +471,7 @@ export default function FinanceBillsPage() {
   });
 
   const bills = billsQuery.data ?? [];
+  const today = manilaToday();
   const billDialogOpen = addOpen || editingBill !== null;
 
   return (
@@ -361,14 +505,6 @@ export default function FinanceBillsPage() {
             }
           />
         </Reveal>
-        {actionError ? (
-          <p
-            role="alert"
-            className="rounded-box bg-danger-tint px-4 py-3 text-sm text-danger"
-          >
-            {actionError}
-          </p>
-        ) : null}
         {billsQuery.isLoading ? (
           <LoadingSkeleton />
         ) : billsQuery.isError ? (
@@ -442,10 +578,14 @@ export default function FinanceBillsPage() {
                         </span>
                       </td>
                       <td data-label="Status" className={CELL_STATUS}>
-                        {bill.paid === 1 ? (
-                          <Badge tone="ok">Paid</Badge>
-                        ) : (
+                        {bill.paid === 0 ? (
                           <Badge tone="neutral">Unpaid</Badge>
+                        ) : isPaidDateMissing(bill) ? (
+                          <Badge tone="warn">Paid, date missing</Badge>
+                        ) : (
+                          <Badge tone="ok">
+                            Paid {formatShortDate(bill.paid_at ?? "", today)}
+                          </Badge>
                         )}
                       </td>
                       <td data-label="Actions" className={CELL_ACTIONS}>
@@ -454,12 +594,12 @@ export default function FinanceBillsPage() {
                             <>
                               <Button
                                 variant="outline"
-                                disabled={toggleMutation.isPending}
                                 ariaLabel={`Mark paid for ${bill.name}`}
                                 ariaPressed={false}
-                                onClick={() =>
-                                  toggleMutation.mutate({ id: bill.id, next: 1 })
-                                }
+                                onClick={() => {
+                                  setPayError(null);
+                                  setPaying({ bill, mode: "pay" });
+                                }}
                               >
                                 Mark paid
                               </Button>
@@ -489,17 +629,31 @@ export default function FinanceBillsPage() {
                               </span>
                             </>
                           ) : (
-                            <Button
-                              variant="outline"
-                              disabled={toggleMutation.isPending}
-                              ariaLabel={`Mark unpaid for ${bill.name}`}
-                              ariaPressed
-                              onClick={() =>
-                                toggleMutation.mutate({ id: bill.id, next: 0 })
-                              }
-                            >
-                              Mark unpaid
-                            </Button>
+                            <>
+                              {isPaidDateMissing(bill) ? (
+                                <Button
+                                  variant="outline"
+                                  ariaLabel={`Set paid date for ${bill.name}`}
+                                  onClick={() => {
+                                    setPayError(null);
+                                    setPaying({ bill, mode: "date" });
+                                  }}
+                                >
+                                  Set paid date
+                                </Button>
+                              ) : null}
+                              <Button
+                                variant="outline"
+                                ariaLabel={`Mark unpaid for ${bill.name}`}
+                                ariaPressed
+                                onClick={() => {
+                                  setUnpayError(null);
+                                  setUnpayingBill(bill);
+                                }}
+                              >
+                                Mark unpaid
+                              </Button>
+                            </>
                           )}
                         </div>
                       </td>
@@ -529,6 +683,38 @@ export default function FinanceBillsPage() {
             if (editingBill === null) addMutation.mutate(input);
             else editMutation.mutate({ id: editingBill.id, input });
           }}
+        />
+      ) : null}
+      {paying !== null ? (
+        <PaidOnDialog
+          key={`${paying.mode}-${paying.bill.id}`}
+          bill={paying.bill}
+          mode={paying.mode}
+          pending={payMutation.isPending}
+          error={payError}
+          onClose={() => {
+            if (!payMutation.isPending) setPaying(null);
+          }}
+          onSubmit={(paidOn) =>
+            payMutation.mutate({ id: paying.bill.id, paidOn, mode: paying.mode })
+          }
+        />
+      ) : null}
+      {unpayingBill !== null ? (
+        <ConfirmDialog
+          open
+          title={`Mark ${unpayingBill.name} unpaid`}
+          message={unpayMessage(
+            unpayingBill,
+            bills.find((row) => row.source_bill_id === unpayingBill.id),
+          )}
+          confirmLabel="Mark unpaid"
+          pending={unpayMutation.isPending}
+          error={unpayError}
+          onCancel={() => {
+            if (!unpayMutation.isPending) setUnpayingBill(null);
+          }}
+          onConfirm={() => unpayMutation.mutate(unpayingBill.id)}
         />
       ) : null}
       {deletingBill !== null ? (

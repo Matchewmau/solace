@@ -9,6 +9,7 @@ import { registerBillsRoutes } from "./routes/bills.mjs";
 import { registerDashboardRoutes } from "./routes/dashboard.mjs";
 import { registerDueAlertsRoutes } from "./routes/due-alerts.mjs";
 import { registerExpensesRoutes } from "./routes/expenses.mjs";
+import { registerFinanceRoutes } from "./routes/finance.mjs";
 import { registerLoansRoutes } from "./routes/loans.mjs";
 import { registerMenuRoutes } from "./routes/menu.mjs";
 import { registerPayablesRoutes } from "./routes/payables.mjs";
@@ -71,6 +72,7 @@ export function createApp({ db, config, fetch: fetchImpl = globalThis.fetch }) {
   registerSalariesRoutes(app, { db });
   registerDueAlertsRoutes(app, { db });
   registerDashboardRoutes(app, { db });
+  registerFinanceRoutes(app, { db });
 
   app.use("/api", (req, res) => sendError(res, 404, "not found"));
 

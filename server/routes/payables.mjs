@@ -1,4 +1,5 @@
 import { isValidDateString, nowStamp, manilaToday } from "../dates.mjs";
+import { resolvePaidOn, restampPaidAt } from "../paid-on.mjs";
 import { cleanText, paidFilter, parseId, sendError, TEXT_MAX, validateMoney } from "../http.mjs";
 
 export function registerPayablesRoutes(app, { db }) {
@@ -60,10 +61,18 @@ export function registerPayablesRoutes(app, { db }) {
   });
 
   app.post("/api/payables", async (req, res) => {
-    const { label, amount_cents, due_date, paid = 0 } = req.body ?? {};
+    const { label, amount_cents, due_date, paid = 0, paid_on } = req.body ?? {};
     const error = validatePayableFields({ label, amount_cents, due_date, paid });
     if (error) return sendError(res, 400, error);
-    const paidAt = paid === 1 ? nowStamp() : null;
+    if (paid_on !== undefined && paid_on !== null && paid !== 1) {
+      return sendError(res, 400, "paid_on needs paid = 1");
+    }
+    let paidAt = null;
+    if (paid === 1) {
+      const resolved = resolvePaidOn(paid_on);
+      if (resolved.error) return sendError(res, 400, resolved.error);
+      paidAt = resolved.stamp;
+    }
     const info = await db.run(
       "INSERT INTO payables (label, amount_cents, due_date, paid, paid_at) VALUES (?, ?, ?, ?, ?) returning id",
       [label.trim(), amount_cents, due_date, paid, paidAt],
@@ -82,12 +91,13 @@ export function registerPayablesRoutes(app, { db }) {
     const id = parseId(req.params.id);
     const current = id ? await payableRow(db, id) : undefined;
     if (!current) return sendError(res, 404, "payable not found");
+    const body = req.body ?? {};
     const {
       label = current.label,
       amount_cents = current.amount_cents,
       due_date = current.due_date,
       paid = current.paid,
-    } = req.body ?? {};
+    } = body;
     const error = validatePayableFields({
       label,
       amount_cents,
@@ -95,8 +105,26 @@ export function registerPayablesRoutes(app, { db }) {
       paid,
     });
     if (error) return sendError(res, 400, error);
-    const paidAt =
-      paid === 1 ? (current.paid === 1 ? current.paid_at : nowStamp()) : null;
+    // paid_at is history: an edit never touches it unless paid_on is sent.
+    // paid_on on an unpaid payable pays it on that day; on a paid one it
+    // re-dates the payment (e.g. fixing a paid row with no date).
+    const paidOnGiven = body.paid_on !== undefined && body.paid_on !== null;
+    if (paidOnGiven && paid !== 1) {
+      return sendError(res, 400, "paid_on needs paid = 1");
+    }
+    let paidAt = null;
+    if (paid === 1) {
+      if (paidOnGiven) {
+        const resolved =
+          current.paid === 1
+            ? restampPaidAt(current.paid_at, body.paid_on)
+            : resolvePaidOn(body.paid_on);
+        if (resolved.error) return sendError(res, 400, resolved.error);
+        paidAt = resolved.stamp;
+      } else {
+        paidAt = current.paid === 1 ? current.paid_at : nowStamp();
+      }
+    }
     await db.run(
       "UPDATE payables SET label = ?, amount_cents = ?, due_date = ?, paid = ?, paid_at = ? WHERE id = ?",
       [label.trim(), amount_cents, due_date, paid, paidAt, id],

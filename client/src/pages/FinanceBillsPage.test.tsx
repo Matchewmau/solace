@@ -10,10 +10,12 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import FinanceBillsPage from "./FinanceBillsPage";
 import { setSessionState } from "../lib/auth";
-import type { Bill } from "../api/finance";
+import { manilaToday, type Bill } from "../api/finance";
+import { formatPeso } from "../lib/formatPeso";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   setSessionState("unknown");
 });
@@ -44,6 +46,22 @@ const bills: Bill[] = [
     series_id: 2,
     source_bill_id: null,
     paid: 1,
+    paid_at: "2026-10-01 12:00:00",
+  },
+  {
+    // Settled before payment dates were recorded: counts in no month.
+    id: 3,
+    name: "PLDT",
+    amount_cents: 110000,
+    due_date: "2026-11-30",
+    due_day: 30,
+    frequency: "monthly",
+    end_date: null,
+    alert_days: 3,
+    series_id: 3,
+    source_bill_id: null,
+    paid: 1,
+    paid_at: null,
   },
 ];
 
@@ -80,7 +98,8 @@ function stubFetch() {
       }
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       const bill = bills.find((b) => b.id === Number(billMatch[1]));
-      if (Object.keys(body).length === 1 && "paid" in body) {
+      // Pay/unpay/re-date bodies carry only paid and paid_on.
+      if (Object.keys(body).every((key) => key === "paid" || key === "paid_on")) {
         patched.push({ url: u, body });
       } else {
         edited.push({ url: u, body });
@@ -126,11 +145,14 @@ describe("FinanceBillsPage", () => {
     const unpaidRow = screen.getByText("Meralco").closest("tr") as HTMLElement;
     expect(within(unpaidRow).getByText("Unpaid")).toBeDefined();
 
+    // Paid rows show their payment day so the ledger can be checked.
     const paidRow = screen.getByText("Rent").closest("tr") as HTMLElement;
-    expect(within(paidRow).getByText("Paid", { selector: "span" })).toBeDefined();
+    expect(
+      within(paidRow).getByText(/^Paid Oct 1(, 2026)?$/, { selector: "span" }),
+    ).toBeDefined();
   });
 
-  it("Mark paid toggles bill 1 via patchBillPaid(1, 1)", async () => {
+  it("Mark paid asks for the paid-on day (today by default) and sends it", async () => {
     stubFetch();
     renderPage();
     await screen.findByText("Meralco");
@@ -138,11 +160,138 @@ describe("FinanceBillsPage", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Mark paid for Meralco" }),
     );
+    const dialog = screen.getByRole("dialog", { name: "Mark Meralco paid" });
+    const paidOn = within(dialog).getByLabelText(/^Paid on/) as HTMLInputElement;
+    expect(paidOn.value).toBe(manilaToday());
+    expect(paidOn.max).toBe(manilaToday());
+    expect(patched).toHaveLength(0);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mark paid" }));
 
     await vi.waitFor(() => {
       expect(patched).toHaveLength(1);
     });
-    expect(patched[0]).toEqual({ url: "/api/bills/1", body: { paid: 1 } });
+    expect(patched[0]).toEqual({
+      url: "/api/bills/1",
+      body: { paid: 1, paid_on: manilaToday() },
+    });
+    await vi.waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Mark Meralco paid" })).toBeNull(),
+    );
+  });
+
+  it("an overdue bill offers a one-tap Use due date", async () => {
+    stubFetch();
+    renderPage();
+    await screen.findByText("Meralco");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Mark paid for Meralco" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Mark Meralco paid" });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /^Use due date \(Oct 21/ }),
+    );
+    expect(
+      (within(dialog).getByLabelText(/^Paid on/) as HTMLInputElement).value,
+    ).toBe("2026-10-21");
+    expect(within(dialog).getByText(/Counts in October/)).toBeDefined();
+    fireEvent.submit(within(dialog).getByLabelText("Payment date form"));
+
+    await vi.waitFor(() => expect(patched).toHaveLength(1));
+    expect(patched[0].body).toEqual({ paid: 1, paid_on: "2026-10-21" });
+  });
+
+  it("does not offer Use due date before the bill is due", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-15T02:00:00Z"));
+    stubFetch();
+    renderPage();
+    await screen.findByText("Meralco");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Mark paid for Meralco" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Mark Meralco paid" });
+    expect(
+      (within(dialog).getByLabelText(/^Paid on/) as HTMLInputElement).value,
+    ).toBe("2026-10-15");
+    expect(
+      within(dialog).queryByRole("button", { name: /^Use due date/ }),
+    ).toBeNull();
+  });
+
+  it("refuses a paid-on day after today without patching", async () => {
+    stubFetch();
+    renderPage();
+    await screen.findByText("Meralco");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Mark paid for Meralco" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Mark Meralco paid" });
+    fireEvent.change(within(dialog).getByLabelText(/^Paid on/), {
+      target: { value: "2999-01-01" },
+    });
+    fireEvent.submit(within(dialog).getByLabelText("Payment date form"));
+
+    expect(
+      await within(dialog).findByText("Paid on cannot be after today."),
+    ).toBeDefined();
+    expect(patched).toHaveLength(0);
+  });
+
+  it("flags a paid bill with no date and lets the user set it", async () => {
+    stubFetch();
+    renderPage();
+    await screen.findByText("PLDT");
+
+    const row = screen.getByText("PLDT").closest("tr") as HTMLElement;
+    expect(within(row).getByText("Paid, date missing")).toBeDefined();
+    fireEvent.click(
+      within(row).getByRole("button", { name: "Set paid date for PLDT" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Set paid date for PLDT" });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /^Use due date \(Nov 30/ }),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save date" }));
+
+    await vi.waitFor(() => expect(patched).toHaveLength(1));
+    // Only paid_on: re-dating never re-pays or spawns a new cycle.
+    expect(patched[0]).toEqual({
+      url: "/api/bills/3",
+      body: { paid_on: "2026-11-30" },
+    });
+  });
+
+  it("Mark unpaid confirms first and names the month it leaves", async () => {
+    stubFetch();
+    renderPage();
+    await screen.findByText("Rent");
+
+    fireEvent.click(screen.getByRole("button", { name: "Mark unpaid for Rent" }));
+    const dialog = screen.getByRole("dialog", { name: "Mark Rent unpaid" });
+    expect(
+      within(dialog).getByText(
+        `Mark unpaid? This removes the ${formatPeso(600000)} payment from October.`,
+      ),
+    ).toBeDefined();
+    expect(patched).toHaveLength(0);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Mark Rent unpaid" })).toBeNull();
+    expect(patched).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Mark unpaid for Rent" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog", { name: "Mark Rent unpaid" })).getByRole(
+        "button",
+        { name: "Mark unpaid" },
+      ),
+    );
+    await vi.waitFor(() => expect(patched).toHaveLength(1));
+    expect(patched[0]).toEqual({ url: "/api/bills/2", body: { paid: 0 } });
   });
 
   it("shows edit and delete only on unpaid bills, and mark unpaid on paid bills", async () => {
@@ -351,9 +500,11 @@ describe("FinanceBillsPage", () => {
     await screen.findByText("Rent");
 
     fireEvent.click(screen.getByRole("button", { name: "Mark unpaid for Rent" }));
+    const dialog = screen.getByRole("dialog", { name: "Mark Rent unpaid" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mark unpaid" }));
 
     expect(
-      await screen.findByText("cannot unpay after the next cycle is paid"),
+      await within(dialog).findByText("cannot unpay after the next cycle is paid"),
     ).toBeDefined();
   });
 });

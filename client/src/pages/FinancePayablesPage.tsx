@@ -4,9 +4,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   deletePayable,
   fetchPayables,
+  formatMonth,
+  formatShortDate,
   isOverdue,
+  isPaidDateMissing,
+  manilaToday,
   patchPayable,
   patchPayablePaid,
+  patchPayablePaidOn,
   postPayable,
   type Payable,
   type PayableInput,
@@ -21,7 +26,7 @@ import {
   TABLE_PANEL,
 } from "../components/tableStyles";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { Dialog } from "../components/Dialog";
+import { Dialog, DialogActions } from "../components/Dialog";
 import { Field } from "../components/Field";
 import { Badge, Box, Button, PageFrame, PageHeader } from "../components/ui";
 
@@ -76,11 +81,135 @@ const ICON_PLUS = "M8 3v10M3 8h10";
 const ICON_EDIT = "M10.5 2.5l3 3L6 13H3v-3z";
 const ICON_DELETE = "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5";
 
-/** Overdue wins over paid-unpaid: danger, then ok, then neutral. */
-function payableBadge(payable: Payable) {
-  if (isOverdue(payable)) return <Badge tone="danger">Overdue</Badge>;
-  if (payable.paid === 1) return <Badge tone="ok">Paid</Badge>;
+/**
+ * Overdue wins over paid-unpaid: danger, then ok, then neutral. A paid row
+ * shows its payment day ("Paid Dec 4"); one with no recorded day is flagged
+ * in warn, because it counts in no month.
+ */
+function payableBadge(payable: Payable, today: string) {
+  if (isOverdue(payable, today)) return <Badge tone="danger">Overdue</Badge>;
+  if (payable.paid === 1) {
+    if (isPaidDateMissing(payable)) {
+      return <Badge tone="warn">Paid, date missing</Badge>;
+    }
+    return (
+      <Badge tone="ok">Paid {formatShortDate(payable.paid_at ?? "", today)}</Badge>
+    );
+  }
   return <Badge tone="neutral">Unpaid</Badge>;
+}
+
+/**
+ * The pay-date step, used by "Mark paid" and by "Set paid date" on a paid
+ * row whose date was never recorded. One "Paid on" field (today by default,
+ * never after today) and, for a payable past its due date, a one-tap "Use
+ * due date". Money out counts in the month of this date.
+ */
+function PaidOnDialog({
+  payable,
+  mode,
+  pending,
+  error,
+  onClose,
+  onSubmit,
+}: {
+  payable: Payable;
+  mode: "pay" | "date";
+  pending: boolean;
+  error: string | null;
+  onClose: () => void;
+  onSubmit: (paidOn: string) => void;
+}) {
+  const today = manilaToday();
+  const [paidOn, setPaidOn] = useState(today);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const offerDueDate = payable.due_date < today;
+  const dueLabel = formatShortDate(payable.due_date, today);
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={
+        mode === "pay"
+          ? `Mark ${payable.label} paid`
+          : `Set paid date for ${payable.label}`
+      }
+    >
+      <form
+        aria-label="Payment date form"
+        className="flex flex-col gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) {
+            setLocalError("Pick the day it was paid.");
+            return;
+          }
+          if (paidOn > today) {
+            setLocalError("Paid on cannot be after today.");
+            return;
+          }
+          setLocalError(null);
+          onSubmit(paidOn);
+        }}
+      >
+        <p className="text-base text-ink/80">
+          {formatPeso(payable.amount_cents)}, due {dueLabel}
+        </p>
+        <Field
+          label="Paid on"
+          hint={`Counts in ${formatMonth(paidOn || today, today)} spending.`}
+          error={localError}
+        >
+          <input
+            name="paid_on"
+            type="date"
+            required
+            max={today}
+            value={paidOn}
+            onChange={(event) => setPaidOn(event.target.value)}
+            className="field"
+          />
+        </Field>
+        {offerDueDate ? (
+          <div className="flex">
+            <Button
+              variant="outline"
+              ariaPressed={paidOn === payable.due_date}
+              onClick={() => {
+                setLocalError(null);
+                setPaidOn(payable.due_date);
+              }}
+            >
+              Use due date ({dueLabel})
+            </Button>
+          </div>
+        ) : null}
+        {error ? (
+          <p
+            role="alert"
+            className="rounded-box bg-danger-tint px-3 py-2 text-sm text-danger"
+          >
+            {error}
+          </p>
+        ) : null}
+        <DialogActions>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" disabled={pending} loading={pending}>
+            {mode === "pay" ? "Mark paid" : "Save date"}
+          </Button>
+        </DialogActions>
+      </form>
+    </Dialog>
+  );
+}
+
+/** "Mark unpaid?" copy: names the amount and the month it leaves. */
+function unpayMessage(payable: Payable): string {
+  const amount = formatPeso(payable.amount_cents);
+  return payable.paid_at
+    ? `Mark unpaid? This removes the ${amount} payment from ${formatMonth(payable.paid_at)}.`
+    : `Mark unpaid? This removes the ${amount} payment.`;
 }
 
 /**
@@ -193,7 +322,13 @@ export default function FinancePayablesPage() {
   const [deletingPayable, setDeletingPayable] = useState<Payable | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [paying, setPaying] = useState<{
+    payable: Payable;
+    mode: "pay" | "date";
+  } | null>(null);
+  const [payError, setPayError] = useState<string | null>(null);
+  const [unpayingPayable, setUnpayingPayable] = useState<Payable | null>(null);
+  const [unpayError, setUnpayError] = useState<string | null>(null);
 
   const payablesQuery = useQuery({
     queryKey: ["payables"],
@@ -206,15 +341,43 @@ export default function FinancePayablesPage() {
     }
   }
 
-  const toggleMutation = useMutation({
-    mutationFn: ({ id, next }: { id: number; next: 0 | 1 }) =>
-      patchPayablePaid(id, next),
+  // Paying stamps the chosen day; "date" mode only re-dates a paid row.
+  const payMutation = useMutation({
+    mutationFn: ({
+      id,
+      paidOn,
+      mode,
+    }: {
+      id: number;
+      paidOn: string;
+      mode: "pay" | "date";
+    }) =>
+      mode === "pay"
+        ? patchPayablePaid(id, 1, paidOn)
+        : patchPayablePaidOn(id, paidOn),
     onSuccess: () => {
-      setActionError(null);
+      setPayError(null);
+      setPaying(null);
       invalidateFinanceQueries();
     },
     onError: (error) => {
-      setActionError(
+      setPayError(
+        error instanceof Error
+          ? error.message
+          : "Could not update that payable.",
+      );
+    },
+  });
+
+  const unpayMutation = useMutation({
+    mutationFn: (id: number) => patchPayablePaid(id, 0),
+    onSuccess: () => {
+      setUnpayError(null);
+      setUnpayingPayable(null);
+      invalidateFinanceQueries();
+    },
+    onError: (error) => {
+      setUnpayError(
         error instanceof Error
           ? error.message
           : "Could not update that payable.",
@@ -270,6 +433,7 @@ export default function FinancePayablesPage() {
   });
 
   const payables = payablesQuery.data ?? [];
+  const today = manilaToday();
   const payableDialogOpen = addOpen || editingPayable !== null;
 
   return (
@@ -303,14 +467,6 @@ export default function FinancePayablesPage() {
             }
           />
         </Reveal>
-        {actionError ? (
-          <p
-            role="alert"
-            className="rounded-box bg-danger-tint px-4 py-3 text-sm text-danger"
-          >
-            {actionError}
-          </p>
-        ) : null}
         {payablesQuery.isLoading ? (
           <LoadingSkeleton />
         ) : payablesQuery.isError ? (
@@ -367,7 +523,7 @@ export default function FinancePayablesPage() {
                         <span>{payable.due_date}</span>
                       </td>
                       <td data-label="Status" className={CELL_STATUS}>
-                        {payableBadge(payable)}
+                        {payableBadge(payable, today)}
                       </td>
                       <td data-label="Actions" className={CELL_ACTIONS}>
                         <div className="flex items-center justify-end gap-1 max-md:justify-start">
@@ -375,15 +531,12 @@ export default function FinancePayablesPage() {
                             <>
                               <Button
                                 variant="outline"
-                                disabled={toggleMutation.isPending}
                                 ariaLabel={`Mark paid for ${payable.label}`}
                                 ariaPressed={false}
-                                onClick={() =>
-                                  toggleMutation.mutate({
-                                    id: payable.id,
-                                    next: 1,
-                                  })
-                                }
+                                onClick={() => {
+                                  setPayError(null);
+                                  setPaying({ payable, mode: "pay" });
+                                }}
                               >
                                 Mark paid
                               </Button>
@@ -413,17 +566,31 @@ export default function FinancePayablesPage() {
                               </span>
                             </>
                           ) : (
-                            <Button
-                              variant="outline"
-                              disabled={toggleMutation.isPending}
-                              ariaLabel={`Mark unpaid for ${payable.label}`}
-                              ariaPressed
-                              onClick={() =>
-                                toggleMutation.mutate({ id: payable.id, next: 0 })
-                              }
-                            >
-                              Mark unpaid
-                            </Button>
+                            <>
+                              {isPaidDateMissing(payable) ? (
+                                <Button
+                                  variant="outline"
+                                  ariaLabel={`Set paid date for ${payable.label}`}
+                                  onClick={() => {
+                                    setPayError(null);
+                                    setPaying({ payable, mode: "date" });
+                                  }}
+                                >
+                                  Set paid date
+                                </Button>
+                              ) : null}
+                              <Button
+                                variant="outline"
+                                ariaLabel={`Mark unpaid for ${payable.label}`}
+                                ariaPressed
+                                onClick={() => {
+                                  setUnpayError(null);
+                                  setUnpayingPayable(payable);
+                                }}
+                              >
+                                Mark unpaid
+                              </Button>
+                            </>
                           )}
                         </div>
                       </td>
@@ -453,6 +620,39 @@ export default function FinancePayablesPage() {
             if (editingPayable === null) addMutation.mutate(input);
             else editMutation.mutate({ id: editingPayable.id, input });
           }}
+        />
+      ) : null}
+      {paying !== null ? (
+        <PaidOnDialog
+          key={`${paying.mode}-${paying.payable.id}`}
+          payable={paying.payable}
+          mode={paying.mode}
+          pending={payMutation.isPending}
+          error={payError}
+          onClose={() => {
+            if (!payMutation.isPending) setPaying(null);
+          }}
+          onSubmit={(paidOn) =>
+            payMutation.mutate({
+              id: paying.payable.id,
+              paidOn,
+              mode: paying.mode,
+            })
+          }
+        />
+      ) : null}
+      {unpayingPayable !== null ? (
+        <ConfirmDialog
+          open
+          title={`Mark ${unpayingPayable.label} unpaid`}
+          message={unpayMessage(unpayingPayable)}
+          confirmLabel="Mark unpaid"
+          pending={unpayMutation.isPending}
+          error={unpayError}
+          onCancel={() => {
+            if (!unpayMutation.isPending) setUnpayingPayable(null);
+          }}
+          onConfirm={() => unpayMutation.mutate(unpayingPayable.id)}
         />
       ) : null}
       {deletingPayable !== null ? (

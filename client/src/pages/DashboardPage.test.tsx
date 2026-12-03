@@ -258,7 +258,7 @@ describe("DashboardPage", () => {
     stubDashboard({ ...dashboard, net_month_cents: -2000 });
     renderDashboard();
     expect(await screen.findByText("Net")).toBeDefined();
-    expect(within(chip("Net")).getByText("₱-20").className).toContain(
+    expect(within(chip("Net")).getByText("−₱20").className).toContain(
       "text-danger",
     );
   });

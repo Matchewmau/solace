@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
@@ -12,8 +12,16 @@ import FinanceExpensesPage from "./FinanceExpensesPage";
 import { setSessionState } from "../lib/auth";
 import type { Expense } from "../api/finance";
 
+// Only Date is faked: "today" is 20 October 2026 in Manila (noon), so the
+// default month is October and September is the earliest month on file.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-10-20T04:00:00Z"));
+});
+
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   setSessionState("unknown");
 });
@@ -27,6 +35,27 @@ const expenses: Expense[] = [
     note: "Arla 6L",
   },
   { id: 2, date: "2026-10-01", category: "Milk", amount_cents: 25000, note: "" },
+  {
+    id: 3,
+    date: "2026-09-05",
+    category: "gas money",
+    amount_cents: 5000,
+    note: "",
+  },
+  {
+    id: 4,
+    date: "2026-09-28",
+    category: "loan payment",
+    amount_cents: 300000,
+    note: "",
+  },
+  {
+    id: 5,
+    date: "2026-09-29",
+    category: "Gas Money ",
+    amount_cents: 2500,
+    note: "",
+  },
 ];
 
 const posted: Array<{ url: string; body: unknown }> = [];
@@ -82,6 +111,12 @@ function renderPage() {
   );
 }
 
+async function renderLoaded() {
+  stubFetch();
+  renderPage();
+  return screen.findByRole("table", { name: "Expenses" });
+}
+
 /** Body rows (header row excluded), in DOM order, as their visible text. */
 function bodyRowText(): string[] {
   return screen
@@ -90,12 +125,28 @@ function bodyRowText(): string[] {
     .map((row) => row.textContent ?? "");
 }
 
+/** Category breakdown rows, largest first, as their visible text. */
+function breakdownText(): string[] {
+  const list = screen.getByRole("list", { name: "Spending by category" });
+  return within(list)
+    .getAllByRole("listitem")
+    .map((item) => item.textContent ?? "");
+}
+
+function openAdd() {
+  fireEvent.click(screen.getAllByRole("button", { name: "Add expense" })[0]);
+  const dialog = screen.getByRole("dialog", { name: "Add expense" });
+  const form = within(dialog).getByLabelText(
+    "Add expense form",
+  ) as HTMLFormElement;
+  const input = (name: string) =>
+    form.querySelector(`input[name="${name}"]`) as HTMLInputElement;
+  return { dialog, form, input };
+}
+
 describe("FinanceExpensesPage", () => {
   it("renders sortable Date and Amount columns and the ledger rows", async () => {
-    stubFetch();
-    renderPage();
-
-    expect(await screen.findByRole("table", { name: "Expenses" })).toBeDefined();
+    await renderLoaded();
     expect(
       screen.getByRole("columnheader", { name: "Date" }).getAttribute("aria-sort"),
     ).toBe("none");
@@ -118,35 +169,18 @@ describe("FinanceExpensesPage", () => {
   });
 
   it("Add expense opens the dialog and submits postExpense", async () => {
-    stubFetch();
-    renderPage();
-    await screen.findByText("Beans");
-
-    fireEvent.click(screen.getByRole("button", { name: "Add expense" }));
-    const dialog = screen.getByRole("dialog", { name: "Add expense" });
-    const form = within(dialog).getByLabelText(
-      "Add expense form",
-    ) as HTMLFormElement;
+    await renderLoaded();
+    const { dialog, form, input } = openAdd();
 
     expect(within(dialog).getByText("Date")).toBeDefined();
     expect(within(dialog).getByText("Category")).toBeDefined();
     expect(within(dialog).getByText("Amount (₱)")).toBeDefined();
     expect(within(dialog).getByText("Note (optional)")).toBeDefined();
 
-    fireEvent.change(form.querySelector('input[name="date"]') as HTMLInputElement, {
-      target: { value: "2026-10-13" },
-    });
-    fireEvent.change(
-      form.querySelector('input[name="category"]') as HTMLInputElement,
-      { target: { value: "Milk" } },
-    );
-    fireEvent.change(
-      form.querySelector('input[name="amount"]') as HTMLInputElement,
-      { target: { value: "250" } },
-    );
-    fireEvent.change(form.querySelector('input[name="note"]') as HTMLInputElement, {
-      target: { value: "Arla 6L" },
-    });
+    fireEvent.change(input("date"), { target: { value: "2026-10-13" } });
+    fireEvent.change(input("category"), { target: { value: "Milk" } });
+    fireEvent.change(input("amount"), { target: { value: "250" } });
+    fireEvent.change(input("note"), { target: { value: "Arla 6L" } });
     fireEvent.submit(form);
 
     await vi.waitFor(() => {
@@ -164,9 +198,7 @@ describe("FinanceExpensesPage", () => {
   });
 
   it("edits an expense and PATCHes every field", async () => {
-    stubFetch();
-    renderPage();
-    await screen.findByText("Beans");
+    await renderLoaded();
 
     fireEvent.click(screen.getByRole("button", { name: "Edit Beans" }));
     const dialog = screen.getByRole("dialog", { name: "Edit Beans" });
@@ -195,9 +227,7 @@ describe("FinanceExpensesPage", () => {
   });
 
   it("deletes an expense after confirmation", async () => {
-    stubFetch();
-    renderPage();
-    await screen.findByText("Beans");
+    await renderLoaded();
 
     fireEvent.click(screen.getByRole("button", { name: "Delete Beans" }));
     const dialog = screen.getByRole("dialog", { name: "Delete Beans" });
@@ -209,11 +239,173 @@ describe("FinanceExpensesPage", () => {
   });
 
   it("uses the shared field style in the add form", async () => {
-    stubFetch();
-    renderPage();
-    await screen.findByText("Beans");
-    fireEvent.click(screen.getByRole("button", { name: "Add expense" }));
+    await renderLoaded();
+    openAdd();
     const amount = screen.getByLabelText("Expense amount in pesos");
     expect(amount.className).toContain("field");
+  });
+});
+
+describe("month view", () => {
+  it("defaults to the current Manila month and steps back to the earliest month", async () => {
+    await renderLoaded();
+    const month = screen.getByRole("group", { name: "Month" });
+    expect(within(month).getByRole("heading").textContent).toBe("October 2026");
+    expect(bodyRowText()).toHaveLength(2);
+    // Newest date first by default.
+    expect(bodyRowText()[0]).toContain("Beans");
+
+    const prev = within(month).getByRole("button", { name: "Previous month" });
+    const next = within(month).getByRole("button", { name: "Next month" });
+    expect((next as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(prev);
+    expect(within(month).getByRole("heading").textContent).toBe("September 2026");
+    const rows = bodyRowText();
+    expect(rows).toHaveLength(3);
+    expect(rows.join(" ")).not.toContain("Beans");
+    expect(rows[0]).toContain("Gas Money");
+    // September is the earliest month on file.
+    expect((prev as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(next);
+    expect(within(month).getByRole("heading").textContent).toBe("October 2026");
+    expect((next as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows the month total, count and category breakdown, largest first", async () => {
+    await renderLoaded();
+    expect(screen.getByTestId("month-total").textContent).toBe("₱1450");
+    expect(screen.getByTestId("month-count").textContent).toBe("2 expenses");
+    const october = breakdownText();
+    expect(october).toHaveLength(2);
+    expect(october[0]).toMatch(/^Beans₱120083%$/);
+    expect(october[1]).toMatch(/^Milk₱25017%$/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    expect(screen.getByTestId("month-total").textContent).toBe("₱3075");
+    expect(screen.getByTestId("month-count").textContent).toBe("3 expenses");
+    // "gas money" and "Gas Money " share one bar.
+    const september = breakdownText();
+    expect(september).toHaveLength(2);
+    expect(september[0]).toMatch(/^loan payment₱300098%$/);
+    expect(september[1]).toMatch(/^gas money₱752%$/i);
+  });
+
+  it("jumps to the month a backdated expense was added to", async () => {
+    await renderLoaded();
+    const { form, input } = openAdd();
+    fireEvent.change(input("date"), { target: { value: "2026-09-10" } });
+    fireEvent.change(input("category"), { target: { value: "Rent" } });
+    fireEvent.change(input("amount"), { target: { value: "100" } });
+    fireEvent.submit(form);
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    await vi.waitFor(() =>
+      expect(
+        within(screen.getByRole("group", { name: "Month" })).getByRole("heading")
+          .textContent,
+      ).toBe("September 2026"),
+    );
+  });
+});
+
+describe("expense form", () => {
+  it("offers standard and used categories as quick picks, de-duped ignoring case", async () => {
+    await renderLoaded();
+    const { dialog, form, input } = openAdd();
+    const picks = within(dialog).getByRole("group", {
+      name: "Suggested categories",
+    });
+    const names = within(picks)
+      .getAllByRole("button")
+      .map((button) => button.textContent);
+    for (const standard of [
+      "Ingredients",
+      "Packaging",
+      "Rent",
+      "Utilities",
+      "Gas and transport",
+      "Equipment and repairs",
+      "Permits and fees",
+      "Marketing",
+      "E-wallet fees",
+      "Other",
+    ]) {
+      expect(names).toContain(standard);
+    }
+    // Used categories join the list; the used spelling of "Loan payment"
+    // replaces the standard one, and the two gas spellings are one chip.
+    expect(names).toContain("Beans");
+    expect(names.filter((n) => n?.toLowerCase() === "loan payment")).toEqual([
+      "loan payment",
+    ]);
+    expect(names.filter((n) => n?.toLowerCase() === "gas money")).toHaveLength(1);
+    // The datalist offers the same names for typing.
+    const options = Array.from(dialog.querySelectorAll("datalist option")).map(
+      (option) => option.getAttribute("value"),
+    );
+    expect(options).toEqual(names);
+
+    const rent = within(picks).getByRole("button", { name: "Rent" });
+    fireEvent.click(rent);
+    expect(input("category").value).toBe("Rent");
+    expect(rent.getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.change(input("amount"), { target: { value: "8000" } });
+    fireEvent.submit(form);
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].body).toMatchObject({
+      date: "2026-10-20",
+      category: "Rent",
+      amount_cents: 800000,
+    });
+  });
+
+  it("saves a typed category with the existing spelling", async () => {
+    await renderLoaded();
+    const { form, input } = openAdd();
+    fireEvent.change(input("category"), { target: { value: "  LOAN   Payment " } });
+    fireEvent.change(input("amount"), { target: { value: "50" } });
+    fireEvent.submit(form);
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].body).toMatchObject({ category: "loan payment" });
+  });
+
+  it("defaults the date to today and blocks a future date", async () => {
+    await renderLoaded();
+    const { dialog, form, input } = openAdd();
+    expect(input("date").value).toBe("2026-10-20");
+    expect(input("date").getAttribute("max")).toBe("2026-10-20");
+
+    fireEvent.change(input("date"), { target: { value: "2026-10-21" } });
+    expect(within(dialog).getByText("Date can't be after today.")).toBeDefined();
+    fireEvent.change(input("category"), { target: { value: "Rent" } });
+    fireEvent.change(input("amount"), { target: { value: "100" } });
+    fireEvent.submit(form);
+    // Give any request a chance to fire, then check none did.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(posted).toHaveLength(0);
+  });
+
+  it("hints when the date is in an earlier month", async () => {
+    await renderLoaded();
+    const { dialog, input } = openAdd();
+    expect(within(dialog).queryByText("Added for a past month")).toBeNull();
+    fireEvent.change(input("date"), { target: { value: "2026-10-01" } });
+    expect(within(dialog).queryByText("Added for a past month")).toBeNull();
+    fireEvent.change(input("date"), { target: { value: "2026-09-30" } });
+    expect(within(dialog).getByText("Added for a past month")).toBeDefined();
+  });
+
+  it("requires an amount above zero", async () => {
+    await renderLoaded();
+    const { dialog, form, input } = openAdd();
+    expect(input("amount").getAttribute("min")).toBe("0.01");
+    fireEvent.change(input("category"), { target: { value: "Rent" } });
+    fireEvent.change(input("amount"), { target: { value: "0" } });
+    fireEvent.submit(form);
+    expect(within(dialog).getByText("Enter an amount above ₱0.")).toBeDefined();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(posted).toHaveLength(0);
   });
 });

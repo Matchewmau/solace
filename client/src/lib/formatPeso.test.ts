@@ -16,4 +16,9 @@ describe("formatPeso (whole-peso only)", () => {
     expect(formatPeso(8050)).toBe("₱80.50");
     expect(formatPeso(5)).toBe("₱0.05");
   });
+
+  it("puts a minus sign before the peso sign for negative amounts", () => {
+    expect(formatPeso(-1500)).toBe("−₱15");
+    expect(formatPeso(-5050)).toBe("−₱50.50");
+  });
 });

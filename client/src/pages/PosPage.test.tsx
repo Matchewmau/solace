@@ -1399,6 +1399,55 @@ describe("POS variant prompt", () => {
     );
   });
 
+  it("opens as a centered modal over the menu, outside the order panel", async () => {
+    globalThis.fetch = vi.fn(menuFetch()) as typeof fetch;
+
+    renderPos();
+    await screen.findByText("Siomai");
+
+    fireEvent.click(menuTile(/Siomai/));
+    const dialog = screen.getByRole("dialog", { name: "Choose Siomai variant" });
+    // A real modal at page level: phones see it without opening the order.
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(dialog.closest("[aria-label='Cart']")).toBeNull();
+    expect(dialog.closest("[aria-label='Order']")).toBeNull();
+    expect(
+      (dialog.parentElement as HTMLElement).className,
+    ).toContain("items-center");
+    // Item context and one large button per variant.
+    expect(within(dialog).getByText(/Siomai, ₱50/)).toBeDefined();
+    const fried = within(dialog).getByRole("button", { name: "Fried" });
+    expect(fried.className).toContain("min-h-14");
+    expect(within(dialog).getByRole("button", { name: "Steamed" })).toBeDefined();
+  });
+
+  it("Escape closes the prompt without adding a line", async () => {
+    globalThis.fetch = vi.fn(menuFetch()) as typeof fetch;
+
+    renderPos();
+    await screen.findByText("Siomai");
+
+    fireEvent.click(menuTile(/Siomai/));
+    const dialog = screen.getByRole("dialog", { name: "Choose Siomai variant" });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+
+    expect(
+      screen.queryByRole("dialog", { name: "Choose Siomai variant" }),
+    ).toBeNull();
+    expect(screen.queryByLabelText("Siomai (Fried) quantity")).toBeNull();
+  });
+
+  it("adds an item without variants straight away, with no prompt", async () => {
+    globalThis.fetch = vi.fn(menuFetch()) as typeof fetch;
+
+    renderPos();
+    await screen.findByText("Cortado");
+
+    fireEvent.click(menuTile(/Cortado/));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByLabelText("Cortado quantity").textContent).toBe("1");
+  });
+
   it("Cancel dismisses the prompt without adding a line", async () => {
     globalThis.fetch = vi.fn(menuFetch()) as typeof fetch;
 

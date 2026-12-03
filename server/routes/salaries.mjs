@@ -1,8 +1,9 @@
-import { nowStamp } from "../dates.mjs";
+import { resolvePaidOn, restampPaidAt } from "../paid-on.mjs";
 import { cleanText, parseId, sendError, TEXT_MAX, validateMoney } from "../http.mjs";
 
 export function registerSalariesRoutes(app, { db }) {
-  // --- salaries (paid salary ledger; paid_at is server-stamped) ---
+  // --- salaries (paid salary ledger; paid_at is server-stamped, optionally
+  // on a past paid_on day for catch-up entries; see paid-on.mjs) ---
   const SALARY_COLS = "id, name, amount_cents, note, paid_at";
 
   async function salaryRow(db, id) {
@@ -29,13 +30,15 @@ export function registerSalariesRoutes(app, { db }) {
   });
 
   app.post("/api/salaries", async (req, res) => {
-    // No date input: every logged salary is stamped at insert time (Manila wall time).
-    const { name, amount_cents, note = "" } = req.body ?? {};
+    // Stamped now (Manila wall time) unless paid_on names an earlier day.
+    const { name, amount_cents, note = "", paid_on } = req.body ?? {};
     const error = validateSalaryFields({ name, amount_cents, note });
     if (error) return sendError(res, 400, error);
+    const resolved = resolvePaidOn(paid_on);
+    if (resolved.error) return sendError(res, 400, resolved.error);
     const info = await db.run(
       "INSERT INTO salaries (name, amount_cents, note, paid_at) VALUES (?, ?, ?, ?) returning id",
-      [name.trim(), amount_cents, note, nowStamp()],
+      [name.trim(), amount_cents, note, resolved.stamp],
     );
     res.status(201).json(await salaryRow(db, info.lastInsertRowid));
   });
@@ -51,16 +54,24 @@ export function registerSalariesRoutes(app, { db }) {
     const id = parseId(req.params.id);
     const current = id ? await salaryRow(db, id) : undefined;
     if (!current) return sendError(res, 404, "salary not found");
+    const body = req.body ?? {};
     const {
       name = current.name,
       amount_cents = current.amount_cents,
       note = current.note,
-    } = req.body ?? {};
+    } = body;
     const error = validateSalaryFields({ name, amount_cents, note });
     if (error) return sendError(res, 400, error);
+    // paid_at only moves when paid_on is sent explicitly.
+    let paidAt = current.paid_at;
+    if (body.paid_on !== undefined && body.paid_on !== null) {
+      const resolved = restampPaidAt(current.paid_at, body.paid_on);
+      if (resolved.error) return sendError(res, 400, resolved.error);
+      paidAt = resolved.stamp;
+    }
     await db.run(
-      "UPDATE salaries SET name = ?, amount_cents = ?, note = ? WHERE id = ?",
-      [name.trim(), amount_cents, note, id],
+      "UPDATE salaries SET name = ?, amount_cents = ?, note = ?, paid_at = ? WHERE id = ?",
+      [name.trim(), amount_cents, note, paidAt, id],
     );
     res.json(await salaryRow(db, id));
   });

@@ -26,7 +26,7 @@ export function registerDashboardRoutes(app, { db }) {
   // (28/29/30/31 days), not a rolling 31-day window. Sales match on the
   // created_at TEXT prefix; expenses match on the date TEXT prefix.
   // DUES RULING: "today" is the resolved ?date= value (defaults to the Manila
-  // business day). upcoming_dues holds ALL unpaid bills plus unpaid payables and
+  // business day). upcoming_dues holds unpaid bills, unpaid payables and
   // outstanding loans (balance_cents > 0) with due_date <= date+7 days
   // (overdues have no lower bound). Bills show the zero-padded day-of-month
   // from due_date ("05"); payables and loans show the full due_date.
@@ -176,7 +176,10 @@ export function registerDashboardRoutes(app, { db }) {
       Math.round((Date.parse(`${dueDate}T00:00:00Z`) - dateMs) / 86400000);
     const upcomingDues = [
       ...(
-        await db.all("SELECT name, amount_cents, due_date FROM bills WHERE paid = 0")
+        await db.all(
+          "SELECT name, amount_cents, due_date FROM bills WHERE paid = 0 AND due_date <= ?",
+          [cutoff],
+        )
       ).map((bill) => ({
         kind: "bill",
         label: bill.name,

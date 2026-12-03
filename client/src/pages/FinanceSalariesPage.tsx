@@ -1,7 +1,13 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { fetchSalaries, postSalary, type Salary } from "../api/finance";
+import {
+  fetchSalaries,
+  formatMonth,
+  manilaToday,
+  postSalary,
+  type Salary,
+} from "../api/finance";
 import { formatPeso } from "../lib/formatPeso";
 import { Reveal } from "../components/motion";
 import {
@@ -113,14 +119,17 @@ function SortHeader({
 
 /**
  * Focused salaries route (/finance/salaries). A Date/Amount sortable
- * responsive ledger table of server-stamped payouts and a dialog add form. Salaries are
- * logged when paid, so the form takes no date. Lazy route chunk — motion
- * allowed.
+ * responsive ledger table of server-stamped payouts and a dialog add form.
+ * The form's "Paid on" day defaults to today; a catch-up entry can pick an
+ * earlier day so the payout counts in the month it was actually paid.
+ * Lazy route chunk — motion allowed.
  */
 export default function FinanceSalariesPage() {
   const queryClient = useQueryClient();
   const [addOpen, setAddOpen] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
+  const today = manilaToday();
+  const [paidOn, setPaidOn] = useState(today);
 
   const salariesQuery = useQuery({
     queryKey: ["salaries"],
@@ -132,6 +141,7 @@ export default function FinanceSalariesPage() {
       name: string;
       amount_cents: number;
       note: string;
+      paid_on: string;
     }) => postSalary(input),
     onSuccess: () => {
       setAddError(null);
@@ -139,8 +149,12 @@ export default function FinanceSalariesPage() {
       void queryClient.invalidateQueries({ queryKey: ["salaries"] });
       void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     },
-    onError: () => {
-      setAddError("Could not add that salary.");
+    onError: (error) => {
+      setAddError(
+        error instanceof Error && error.message !== ""
+          ? error.message
+          : "Could not add that salary.",
+      );
     },
   });
 
@@ -199,6 +213,7 @@ export default function FinanceSalariesPage() {
                 variant="primary"
                 onClick={() => {
                   setAddError(null);
+                  setPaidOn(manilaToday());
                   setAddOpen(true);
                 }}
               >
@@ -300,7 +315,11 @@ export default function FinanceSalariesPage() {
             );
             if (name === "") return;
             if (!Number.isInteger(amount_cents) || amount_cents < 0) return;
-            addMutation.mutate({ name, amount_cents, note });
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn) || paidOn > manilaToday()) {
+              setAddError("Paid on must be today or an earlier day.");
+              return;
+            }
+            addMutation.mutate({ name, amount_cents, note, paid_on: paidOn });
           }}
         >
           <Field label="Name">
@@ -320,6 +339,20 @@ export default function FinanceSalariesPage() {
               step="0.01"
               required
               aria-label="Salary amount in pesos"
+              className="field"
+            />
+          </Field>
+          <Field
+            label="Paid on"
+            hint={`Counts in ${formatMonth(paidOn || today, today)} spending.`}
+          >
+            <input
+              name="paid_on"
+              type="date"
+              required
+              max={today}
+              value={paidOn}
+              onChange={(event) => setPaidOn(event.target.value)}
               className="field"
             />
           </Field>

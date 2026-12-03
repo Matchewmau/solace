@@ -1,4 +1,5 @@
 import { isValidDateString, nextDueDate, nowStamp } from "../dates.mjs";
+import { resolvePaidOn, restampPaidAt } from "../paid-on.mjs";
 import {
   TEXT_MAX,
   cleanText,
@@ -133,6 +134,7 @@ export function registerBillsRoutes(app, { db }) {
       end_date = null,
       alert_days = 3,
       paid = 0,
+      paid_on,
     } = req.body ?? {};
     const error = validateBillFields({
       name,
@@ -144,7 +146,15 @@ export function registerBillsRoutes(app, { db }) {
       paid,
     });
     if (error) return sendError(res, 400, error);
-    const paidAt = paid === 1 ? nowStamp() : null;
+    let paidAt = null;
+    if (paid_on !== undefined && paid_on !== null && paid !== 1) {
+      return sendError(res, 400, "paid_on needs paid = 1");
+    }
+    if (paid === 1) {
+      const resolved = resolvePaidOn(paid_on);
+      if (resolved.error) return sendError(res, 400, resolved.error);
+      paidAt = resolved.stamp;
+    }
     const dueDay = Number(due_date.slice(8, 10));
     const insertedId = await db.tx(async (tx) => {
       const info = await tx.run(
@@ -208,11 +218,33 @@ export function registerBillsRoutes(app, { db }) {
         paid,
       });
       if (error) return { status: 400, error };
-      // An explicit due_date re-anchors the series on its day of month.
+      // Only a due_date that actually changes re-anchors the series on its
+      // day of month. Re-sending the same date (any edit form does) keeps the
+      // anchor, so renaming the Feb 28 occurrence of a 31st bill keeps 31.
       const dueDay =
-        body.due_date !== undefined ? Number(due_date.slice(8, 10)) : current.due_day;
-      const paidAt =
-        paid === 1 ? (current.paid === 1 ? current.paid_at : nowStamp()) : null;
+        body.due_date !== undefined && body.due_date !== current.due_date
+          ? Number(due_date.slice(8, 10))
+          : current.due_day;
+      // paid_at is history: an edit never touches it unless paid_on is sent.
+      // paid_on on an unpaid bill pays it on that day; on a paid bill it
+      // re-dates the payment (e.g. fixing a paid row with no date).
+      const paidOnGiven = body.paid_on !== undefined && body.paid_on !== null;
+      if (paidOnGiven && paid !== 1) {
+        return { status: 400, error: "paid_on needs paid = 1" };
+      }
+      let paidAt = null;
+      if (paid === 1) {
+        if (paidOnGiven) {
+          const resolved =
+            current.paid === 1
+              ? restampPaidAt(current.paid_at, body.paid_on)
+              : resolvePaidOn(body.paid_on);
+          if (resolved.error) return { status: 400, error: resolved.error };
+          paidAt = resolved.stamp;
+        } else {
+          paidAt = current.paid === 1 ? current.paid_at : nowStamp();
+        }
+      }
 
       if (current.paid === 1 && paid === 0) {
         // Unpay removes the auto-spawned next cycle, but only if it is still

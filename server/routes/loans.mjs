@@ -1,10 +1,7 @@
-import {
-  isValidDateString,
-  nextDateForDay,
-  nowStamp,
-} from "../dates.mjs";
+import { isValidDateString, nextDateForDay } from "../dates.mjs";
 import { TEXT_MAX, cleanText, isInt, parseId, sendError } from "../http.mjs";
 import { LOAN_AMOUNT_DUE_SQL, advanceCycles } from "../loan-math.mjs";
+import { resolvePaidOn } from "../paid-on.mjs";
 
 export function registerLoansRoutes(app, { db }) {
   // --- loans (money YOU owe; no interest or amortization) ---
@@ -184,7 +181,13 @@ export function registerLoansRoutes(app, { db }) {
       if (error) return { status: 400, error };
       // A lowered installment may already be covered by this cycle's
       // payments: advance the due date so amount due never goes negative.
-      const dueDay = Number(requestedDue.slice(8, 10));
+      // Only a due date that actually changes re-anchors the day of month;
+      // re-sending the current date keeps the anchor (Feb 28 of a 31st loan
+      // stays anchored on 31).
+      const dueDay =
+        requestedDue !== current.due_date
+          ? Number(requestedDue.slice(8, 10))
+          : current.due_day;
       const advanced = advanceCycles({
         dueDate: requestedDue,
         cyclePaid: current.cycle_paid_cents,
@@ -248,10 +251,13 @@ export function registerLoansRoutes(app, { db }) {
   app.post("/api/loans/:id/payments", async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) return sendError(res, 404, "loan not found");
-    const { amount_cents } = req.body ?? {};
+    const { amount_cents, paid_on } = req.body ?? {};
     if (!isInt(amount_cents) || amount_cents <= 0) {
       return sendError(res, 400, "amount_cents must be a positive integer");
     }
+    // Catch-up payments may carry the day they were actually paid.
+    const paidOn = resolvePaidOn(paid_on);
+    if (paidOn.error) return sendError(res, 400, paidOn.error);
     const outcome = await db.tx(async (tx) => {
       const loan = await tx.get(
         "SELECT id, balance_cents, installment_cents, cycle_paid_cents, due_date, due_day, frequency, end_date FROM loans WHERE id = ? FOR UPDATE",
@@ -278,7 +284,7 @@ export function registerLoansRoutes(app, { db }) {
       }
       const info = await tx.run(
         "INSERT INTO loan_payments (loan_id, amount_cents, paid_at) VALUES (?, ?, ?) returning id",
-        [id, amount_cents, nowStamp()],
+        [id, amount_cents, paidOn.stamp],
       );
       await tx.run(
         // Monthly series keep due_day as their anchor day of month; weekly

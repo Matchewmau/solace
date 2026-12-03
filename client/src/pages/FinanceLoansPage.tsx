@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   deleteLoan,
   fetchLoans,
+  formatMonth,
   patchLoan,
   postLoan,
   postLoanPayment,
@@ -310,9 +311,33 @@ function LoanDialog({
 }
 
 /**
+ * What the Pay dialog suggests: what is still owed this cycle (the server's
+ * amount_due_cents), falling back to the installment for older payloads.
+ * Never more than the balance.
+ */
+function suggestedPaymentCents(loan: Loan): number {
+  const due =
+    typeof loan.amount_due_cents === "number" && loan.amount_due_cents > 0
+      ? loan.amount_due_cents
+      : loan.installment_cents;
+  return Math.max(0, Math.min(due, loan.balance_cents));
+}
+
+/** Pay dialog hint: what the suggestion is, and progress this cycle. */
+function paymentHint(loan: Loan): string {
+  const cyclePaid = loan.cycle_paid_cents ?? 0;
+  const progress =
+    cyclePaid > 0
+      ? ` ${formatPeso(cyclePaid)} of ${formatPeso(loan.installment_cents)} paid so far.`
+      : "";
+  return `Still owed this cycle.${progress} Balance ${formatPeso(loan.balance_cents)}.`;
+}
+
+/**
  * Focused loans route (/finance/loans). Loans move out of the long
  * FinancePage into a drill-in page: a responsive table of balances, a per-row Pay
- * dialog (amount defaults to the installment) and a History link to the
+ * dialog (amount defaults to what is still owed this cycle, capped at the
+ * balance; "Paid on" defaults to today) and a History link to the
  * dedicated /finance/history route, plus a shared add/edit dialog. Row
  * actions follow the loan's state: settled loans only link to history, and
  * loans with payment history cannot be deleted.
@@ -327,6 +352,7 @@ export default function FinanceLoansPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [payingLoan, setPayingLoan] = useState<Loan | null>(null);
   const [payError, setPayError] = useState<string | null>(null);
+  const [payPaidOn, setPayPaidOn] = useState(() => manilaToday());
 
   const loansQuery = useQuery({
     queryKey: ["loans"],
@@ -392,10 +418,12 @@ export default function FinanceLoansPage() {
     mutationFn: ({
       loanId,
       amount_cents,
+      paidOn,
     }: {
       loanId: number;
       amount_cents: number;
-    }) => postLoanPayment(loanId, amount_cents),
+      paidOn: string;
+    }) => postLoanPayment(loanId, amount_cents, paidOn),
     onSuccess: (_data, variables) => {
       setPayError(null);
       setPayingLoan(null);
@@ -404,12 +432,17 @@ export default function FinanceLoansPage() {
         queryKey: ["loan-payments", variables.loanId],
       });
     },
-    onError: () => {
-      setPayError("Could not record that payment.");
+    onError: (error) => {
+      setPayError(
+        error instanceof Error && error.message !== ""
+          ? error.message
+          : "Could not record that payment.",
+      );
     },
   });
 
   const loans = loansQuery.data ?? [];
+  const today = manilaToday();
 
   return (
     <main className="min-h-screen bg-paper text-ink">
@@ -544,6 +577,7 @@ export default function FinanceLoansPage() {
                               ariaPressed={payingLoan?.id === loan.id}
                               onClick={() => {
                                 setPayError(null);
+                                setPayPaidOn(manilaToday());
                                 setPayingLoan(loan);
                               }}
                             >
@@ -612,22 +646,50 @@ export default function FinanceLoansPage() {
                 Number(String(data.get("amount") ?? "")) * 100,
               );
               if (!Number.isInteger(amount_cents) || amount_cents <= 0) return;
+              if (amount_cents > payingLoan.balance_cents) {
+                setPayError(
+                  `That is more than the ${formatPeso(payingLoan.balance_cents)} balance.`,
+                );
+                return;
+              }
+              if (!/^\d{4}-\d{2}-\d{2}$/.test(payPaidOn) || payPaidOn > manilaToday()) {
+                setPayError("Paid on must be today or an earlier day.");
+                return;
+              }
               payMutation.mutate({
                 loanId: payingLoan.id,
                 amount_cents,
+                paidOn: payPaidOn,
               });
             }}
           >
-            <input
-              name="amount"
-              type="number"
-              min="0"
-              step="0.01"
-              required
-              defaultValue={payingLoan.installment_cents / 100}
-              aria-label="Payment amount in pesos"
-              className="field"
-            />
+            <Field label="Amount (₱)" hint={paymentHint(payingLoan)}>
+              <input
+                name="amount"
+                type="number"
+                min="0"
+                step="0.01"
+                max={payingLoan.balance_cents / 100}
+                required
+                defaultValue={suggestedPaymentCents(payingLoan) / 100}
+                aria-label="Payment amount in pesos"
+                className="field"
+              />
+            </Field>
+            <Field
+              label="Paid on"
+              hint={`Counts in ${formatMonth(payPaidOn || today, today)} spending.`}
+            >
+              <input
+                name="paid_on"
+                type="date"
+                required
+                max={today}
+                value={payPaidOn}
+                onChange={(event) => setPayPaidOn(event.target.value)}
+                className="field"
+              />
+            </Field>
             <div className="flex gap-2">
               <Button
                 type="submit"

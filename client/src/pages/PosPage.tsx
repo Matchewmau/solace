@@ -20,7 +20,7 @@ import { formatVariantLabel } from "../lib/variants";
 import { cartTotalCents, useOrders, type Order } from "../store/orders";
 import { sortCategories } from "../lib/sortCategories";
 import { PaySheet, formatMoney } from "../components/PaySheet";
-import { useDialogFocus } from "../components/Dialog";
+import { Dialog, useDialogFocus } from "../components/Dialog";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { Badge, Button, EmptyState } from "../components/ui";
 
@@ -589,38 +589,6 @@ export default function PosPage() {
         </div>
       ) : (
         <>
-          {promptItem !== null ? (
-            <div
-              role="dialog"
-              aria-label={`Choose ${promptItem.name} variant`}
-              className="flex flex-col gap-3 rounded-box border border-accent/25 bg-accent-tint p-4"
-            >
-              <p className="text-sm font-semibold">
-                Choose a variant for {promptItem.name}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {promptItem.variants.map((variant) => (
-                  <Button
-                    key={variant}
-                    variant="outline"
-                    onClick={() => {
-                      addItem(active.key, promptItem.id, variant);
-                      setPromptItem(null);
-                    }}
-                  >
-                    {variant}
-                  </Button>
-                ))}
-              </div>
-              <Button
-                variant="ghost"
-                onClick={() => setPromptItem(null)}
-                className="self-start px-2"
-              >
-                Cancel
-              </Button>
-            </div>
-          ) : null}
           {active.lines.length === 0 ? (
             <EmptyState message="Order is empty. Tap an item to add it." />
           ) : (
@@ -972,6 +940,53 @@ export default function PosPage() {
           ) : null}
         </>
       ) : null}
+      {/*
+        Variant choice: a centered modal over the menu at every width, so
+        the choice happens right where the item was tapped instead of
+        inside the order panel (hidden behind "View order" on phones).
+        Only items with variants open it; the tab grows a line only when a
+        choice is made, and Cancel adds nothing.
+      */}
+      <Dialog
+        open={promptItem !== null}
+        onClose={() => setPromptItem(null)}
+        title={promptItem ? `Choose ${promptItem.name} variant` : ""}
+        closeLabel="Close"
+        className="sm:max-w-md"
+      >
+        {promptItem !== null ? (
+          <div className="flex flex-col gap-4">
+            <p className="text-sm text-muted">
+              {promptItem.name}, {formatPeso(promptItem.price_cents)}. Pick one to
+              add it to the order.
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {promptItem.variants.map((variant) => (
+                <button
+                  key={variant}
+                  type="button"
+                  onClick={() => {
+                    if (active.status === "open") {
+                      addItem(active.key, promptItem.id, variant);
+                    }
+                    setPromptItem(null);
+                  }}
+                  className="press min-h-14 rounded-box border border-ink/15 bg-surface px-3 py-3 text-base font-semibold text-ink hover:border-accent hover:bg-accent-tint"
+                >
+                  {variant}
+                </button>
+              ))}
+            </div>
+            <Button
+              variant="outline"
+              onClick={() => setPromptItem(null)}
+              className="w-full"
+            >
+              Cancel
+            </Button>
+          </div>
+        ) : null}
+      </Dialog>
     </main>
   );
 }

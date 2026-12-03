@@ -24,7 +24,10 @@ export interface Bill {
   /** Bill that spawned this occurrence; null for the series head. */
   source_bill_id: number | null;
   paid: number;
-  /** Manila wall-time stamp when settled; null while unpaid. */
+  /**
+   * Manila wall-time stamp of the payment day; null while unpaid. A paid
+   * bill with a null stamp counts in no month ("Paid, date missing").
+   */
   paid_at?: string | null;
 }
 
@@ -41,7 +44,10 @@ export interface Salary {
   name: string;
   amount_cents: number;
   note: string;
-  /** Manila wall-time stamp when the payout was logged; set by the server. */
+  /**
+   * Manila wall-time stamp of the payout day. Stamped now by the server, or
+   * noon of an earlier `paid_on` day for catch-up entries.
+   */
   paid_at: string;
 }
 
@@ -51,7 +57,10 @@ export interface Payable {
   amount_cents: number;
   due_date: string;
   paid: number;
-  /** Manila wall-time stamp when settled; null while unpaid. */
+  /**
+   * Manila wall-time stamp of the payment day; null while unpaid. A paid
+   * payable with a null stamp counts in no month ("Paid, date missing").
+   */
   paid_at?: string | null;
 }
 
@@ -72,6 +81,13 @@ export interface Loan {
   alert_days: number;
   /** Number of payment rows recorded against the loan. */
   payment_count: number;
+  /** Paid so far toward the current cycle's installment. */
+  cycle_paid_cents?: number;
+  /**
+   * Still owed this cycle (server LOAN_AMOUNT_DUE_SQL): the rest of the
+   * installment, never more than the balance.
+   */
+  amount_due_cents?: number;
 }
 
 export interface BillInput {
@@ -132,6 +148,48 @@ export function isOverdue(
   return payable.paid === 0 && payable.due_date < today;
 }
 
+const MONTHS_SHORT = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+const MONTHS_LONG = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+/**
+ * Short day label from a YYYY-MM-DD date or a "YYYY-MM-DD HH:MM:SS" stamp:
+ * "Dec 4", or "Dec 4, 2025" outside the current year. Pure string math, so
+ * no time zone can shift the day.
+ */
+export function formatShortDate(
+  dateOrStamp: string,
+  today: string = manilaToday(),
+): string {
+  const year = dateOrStamp.slice(0, 4);
+  const month = MONTHS_SHORT[Number(dateOrStamp.slice(5, 7)) - 1] ?? "";
+  const day = Number(dateOrStamp.slice(8, 10));
+  const label = `${month} ${day}`;
+  return year === today.slice(0, 4) ? label : `${label}, ${year}`;
+}
+
+/** Month a payment counts in: "November", or "November 2025" outside this year. */
+export function formatMonth(
+  dateOrStamp: string,
+  today: string = manilaToday(),
+): string {
+  const year = dateOrStamp.slice(0, 4);
+  const month = MONTHS_LONG[Number(dateOrStamp.slice(5, 7)) - 1] ?? "";
+  return year === today.slice(0, 4) ? month : `${month} ${year}`;
+}
+
+/** A settled row whose payment day was never recorded counts in no month. */
+export function isPaidDateMissing(
+  row: Pick<Payable, "paid" | "paid_at">,
+): boolean {
+  return row.paid === 1 && (row.paid_at === null || row.paid_at === undefined);
+}
+
 async function errorMessage(res: Response, url: string): Promise<string> {
   let message = `Request failed: ${res.status} ${url}`;
   try {
@@ -180,8 +238,24 @@ export function fetchBills(): Promise<Bill[]> {
   return requestJson<Bill[]>("/api/bills");
 }
 
-export function patchBillPaid(id: number, paid: 0 | 1): Promise<Bill> {
-  return patchJson<Bill>(`/api/bills/${id}`, { paid });
+/**
+ * Mark a bill paid (optionally on an earlier `paidOn` day, YYYY-MM-DD) or
+ * unpaid. Paying a recurring bill creates its next occurrence once.
+ */
+export function patchBillPaid(
+  id: number,
+  paid: 0 | 1,
+  paidOn?: string,
+): Promise<Bill> {
+  return patchJson<Bill>(
+    `/api/bills/${id}`,
+    paid === 1 && paidOn !== undefined ? { paid, paid_on: paidOn } : { paid },
+  );
+}
+
+/** Set the payment day of an already-paid bill; never spawns a new cycle. */
+export function patchBillPaidOn(id: number, paidOn: string): Promise<Bill> {
+  return patchJson<Bill>(`/api/bills/${id}`, { paid_on: paidOn });
 }
 
 export function postBill(input: BillInput): Promise<Bill> {
@@ -226,6 +300,8 @@ export function postSalary(input: {
   name: string;
   amount_cents: number;
   note?: string;
+  /** Payout day (YYYY-MM-DD, not after today); omitted means now. */
+  paid_on?: string;
 }): Promise<Salary> {
   return postJson<Salary>("/api/salaries", input);
 }
@@ -234,8 +310,24 @@ export function fetchPayables(): Promise<Payable[]> {
   return requestJson<Payable[]>("/api/payables");
 }
 
-export function patchPayablePaid(id: number, paid: 0 | 1): Promise<Payable> {
-  return patchJson<Payable>(`/api/payables/${id}`, { paid });
+/** Mark a payable paid (optionally on an earlier `paidOn` day) or unpaid. */
+export function patchPayablePaid(
+  id: number,
+  paid: 0 | 1,
+  paidOn?: string,
+): Promise<Payable> {
+  return patchJson<Payable>(
+    `/api/payables/${id}`,
+    paid === 1 && paidOn !== undefined ? { paid, paid_on: paidOn } : { paid },
+  );
+}
+
+/** Set the payment day of an already-paid payable. */
+export function patchPayablePaidOn(
+  id: number,
+  paidOn: string,
+): Promise<Payable> {
+  return patchJson<Payable>(`/api/payables/${id}`, { paid_on: paidOn });
 }
 
 export function postPayable(input: PayableInput): Promise<Payable> {
@@ -266,12 +358,16 @@ export function fetchLoanPayments(loanId: number): Promise<LoanPayment[]> {
 export function postLoanPayment(
   loanId: number,
   amount_cents: number,
+  paidOn?: string,
 ): Promise<{ payment: LoanPayment; balance_cents: number; due_date: string }> {
   return postJson<{
     payment: LoanPayment;
     balance_cents: number;
     due_date: string;
-  }>(`/api/loans/${loanId}/payments`, { amount_cents });
+  }>(
+    `/api/loans/${loanId}/payments`,
+    paidOn === undefined ? { amount_cents } : { amount_cents, paid_on: paidOn },
+  );
 }
 
 export function postLoan(input: LoanInput): Promise<Loan> {

@@ -31,6 +31,8 @@ const loans: Loan[] = [
     end_date: "2027-11-15",
     alert_days: 3,
     payment_count: 0,
+    cycle_paid_cents: 0,
+    amount_due_cents: 50000,
   },
   {
     id: 2,
@@ -57,6 +59,8 @@ const loans: Loan[] = [
     end_date: null,
     alert_days: 3,
     payment_count: 1,
+    cycle_paid_cents: 4000,
+    amount_due_cents: 6000,
   },
 ];
 
@@ -167,7 +171,7 @@ describe("FinanceLoansPage", () => {
     expect(within(settledRow).getByText("Paid").className).toContain("text-ok");
   });
 
-  it("pay dialog prefills the installment and submits postLoanPayment(1, 50000)", async () => {
+  it("pay dialog prefills what is owed this cycle and today, and submits both", async () => {
     stubFetch();
     renderPage();
     await screen.findByText("BDO");
@@ -177,8 +181,11 @@ describe("FinanceLoansPage", () => {
     const amount = within(dialog).getByLabelText(
       "Payment amount in pesos",
     ) as HTMLInputElement;
-    // Prefilled with the installment: ₱500 = 50000 cents.
+    // Nothing paid this cycle yet, so the full installment: ₱500 = 50000 cents.
     expect(amount.value).toBe("500");
+    const paidOn = within(dialog).getByLabelText(/^Paid on/) as HTMLInputElement;
+    expect(paidOn.value).toBe(manilaToday());
+    expect(paidOn.max).toBe(manilaToday());
 
     fireEvent.submit(within(dialog).getByLabelText("Pay loan form"));
 
@@ -187,8 +194,101 @@ describe("FinanceLoansPage", () => {
     });
     expect(paymentsPosted[0]).toEqual({
       url: "/api/loans/1/payments",
-      body: { amount_cents: 50000 },
+      body: { amount_cents: 50000, paid_on: manilaToday() },
     });
+  });
+
+  it("pay dialog suggests only the rest of a part-paid cycle", async () => {
+    stubFetch();
+    renderPage();
+    await screen.findByText("Partial Lender");
+
+    fireEvent.click(screen.getByRole("button", { name: "Pay Partial Lender" }));
+    const dialog = screen.getByRole("dialog", { name: "Pay Partial Lender" });
+    expect(
+      (within(dialog).getByLabelText("Payment amount in pesos") as HTMLInputElement)
+        .value,
+    ).toBe("60");
+    expect(within(dialog).getByText(/₱40 of ₱100 paid so far/)).toBeDefined();
+  });
+
+  it("never suggests more than the balance", async () => {
+    stubFetch();
+    currentLoans = [
+      // Stale amount due above the balance, and an older payload without it.
+      { ...loans[0], balance_cents: 20000, amount_due_cents: 50000 },
+      {
+        ...loans[2],
+        balance_cents: 7000,
+        amount_due_cents: undefined,
+        cycle_paid_cents: undefined,
+      },
+    ];
+    renderPage();
+    await screen.findByText("BDO");
+
+    fireEvent.click(screen.getByRole("button", { name: "Pay BDO" }));
+    let dialog = screen.getByRole("dialog", { name: "Pay BDO" });
+    expect(
+      (within(dialog).getByLabelText("Payment amount in pesos") as HTMLInputElement)
+        .value,
+    ).toBe("200");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Pay Partial Lender" }));
+    dialog = screen.getByRole("dialog", { name: "Pay Partial Lender" });
+    expect(
+      (within(dialog).getByLabelText("Payment amount in pesos") as HTMLInputElement)
+        .value,
+    ).toBe("70");
+  });
+
+  it("records a catch-up payment on an earlier paid-on day", async () => {
+    stubFetch();
+    renderPage();
+    await screen.findByText("BDO");
+
+    fireEvent.click(screen.getByRole("button", { name: "Pay BDO" }));
+    const dialog = screen.getByRole("dialog", { name: "Pay BDO" });
+    fireEvent.change(within(dialog).getByLabelText(/^Paid on/), {
+      target: { value: "2026-11-15" },
+    });
+    expect(within(dialog).getByText(/Counts in November/)).toBeDefined();
+    fireEvent.submit(within(dialog).getByLabelText("Pay loan form"));
+
+    await vi.waitFor(() => expect(paymentsPosted).toHaveLength(1));
+    expect(paymentsPosted[0].body).toEqual({
+      amount_cents: 50000,
+      paid_on: "2026-11-15",
+    });
+  });
+
+  it("refuses more than the balance or a future paid-on day without posting", async () => {
+    stubFetch();
+    renderPage();
+    await screen.findByText("BDO");
+
+    fireEvent.click(screen.getByRole("button", { name: "Pay BDO" }));
+    const dialog = screen.getByRole("dialog", { name: "Pay BDO" });
+    fireEvent.change(within(dialog).getByLabelText("Payment amount in pesos"), {
+      target: { value: "901" },
+    });
+    fireEvent.submit(within(dialog).getByLabelText("Pay loan form"));
+    expect(
+      await within(dialog).findByText(/^That is more than the ₱900 balance/),
+    ).toBeDefined();
+
+    fireEvent.change(within(dialog).getByLabelText("Payment amount in pesos"), {
+      target: { value: "100" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/^Paid on/), {
+      target: { value: "2999-01-01" },
+    });
+    fireEvent.submit(within(dialog).getByLabelText("Pay loan form"));
+    expect(
+      await within(dialog).findByText("Paid on must be today or an earlier day."),
+    ).toBeDefined();
+    expect(paymentsPosted).toHaveLength(0);
   });
 
   it("refreshes the loan list after a payment so the next due date is visible", async () => {
