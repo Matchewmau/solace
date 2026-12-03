@@ -4,9 +4,12 @@
  * (open item #2: method + total only; paid tracks settlement, not method).
  * Relative URLs only — no CDN, no runtime fetches outside /api.
  * Every call sends the session cookie and a 401 clears the session so the
- * route guard lands on /login.
+ * route guard lands on /login. Non-2xx answers reject with ApiError (HTTP
+ * status attached); dropped connections and timeouts reject with
+ * NetworkError (lib/http.ts).
  */
 import { authFetch } from "../lib/auth";
+import { apiErrorFrom } from "../lib/http";
 
 export type PaymentMethod = "cash" | "gcash";
 
@@ -68,25 +71,12 @@ export interface SaleSummary {
   next_order_number: number;
 }
 
-/** Today's UTC date (YYYY-MM-DD), matching the server's day-boundary rule. */
-export function utcToday(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+/** Today's Manila business date, matching the server's day-boundary rule. */
+export { manilaToday } from "../lib/dates";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await authFetch(url, init);
-  if (!res.ok) {
-    let message = `Request failed: ${res.status} ${url}`;
-    try {
-      const body = (await res.json()) as { error?: unknown };
-      if (typeof body?.error === "string" && body.error !== "") {
-        message = body.error;
-      }
-    } catch {
-      // Keep the default status message when the body is not JSON.
-    }
-    throw new Error(message);
-  }
+  if (!res.ok) throw await apiErrorFrom(res, url);
   return (await res.json()) as T;
 }
 
@@ -96,14 +86,26 @@ export function fetchSalesForDate(date: string): Promise<SaleRow[]> {
   return requestJson<SaleRow[]>(`/api/sales?${query}`);
 }
 
+/** Rows per History page (server caps `limit` at 500). */
+export const HISTORY_PAGE_LIMIT = 200;
+
 /** Sales strictly before `date` (History panel) via the server's `until`
- * stamp filter — no new endpoint. The midnight stamp excludes the whole
- * UTC date (shop hours never touch midnight, so `<= date 00:00:00` is
- * exactly "before date"). */
-export function fetchPastSales(date: string): Promise<SaleRow[]> {
-  return requestJson<SaleRow[]>(
-    `/api/sales?until=${encodeURIComponent(`${date} 00:00:00`)}`,
-  );
+ * stamp filter. The midnight stamp excludes the whole business date (shop
+ * hours never touch midnight, so `<= date 00:00:00` is exactly "before
+ * date"). Paged: with `limit` the server returns the newest rows first (id
+ * DESC), at most `limit` of them, and only ids below `beforeId` when given —
+ * pass the smallest id of the previous page to load older sales. */
+export function fetchPastSales(
+  date: string,
+  options: { limit?: number; beforeId?: number } = {},
+): Promise<SaleRow[]> {
+  const params = new URLSearchParams();
+  params.set("until", `${date} 00:00:00`);
+  params.set("limit", String(options.limit ?? HISTORY_PAGE_LIMIT));
+  if (options.beforeId !== undefined) {
+    params.set("before_id", String(options.beforeId));
+  }
+  return requestJson<SaleRow[]>(`/api/sales?${params.toString()}`);
 }
 
 export function fetchSummary(date: string): Promise<SaleSummary> {
@@ -132,16 +134,7 @@ export function patchSaleVoid(id: number, voided: 0 | 1): Promise<Sale> {
 export async function deleteSale(id: number): Promise<void> {
   const res = await authFetch(`/api/sales/${id}`, { method: "DELETE" });
   if (res.ok) return;
-  let message = `Request failed: ${res.status} /api/sales/${id}`;
-  try {
-    const body = (await res.json()) as { error?: unknown };
-    if (typeof body?.error === "string" && body.error !== "") {
-      message = body.error;
-    }
-  } catch {
-    // Keep the default status message when the body is not JSON.
-  }
-  throw new Error(message);
+  throw await apiErrorFrom(res, `/api/sales/${id}`);
 }
 
 /**
@@ -180,27 +173,48 @@ export function putSaleItems(
   });
 }
 
+/** Idempotency key shape accepted by POST /api/sales (`client_key`). */
+const CLIENT_KEY_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+export function isValidClientKey(value: unknown): value is string {
+  return typeof value === "string" && CLIENT_KEY_PATTERN.test(value);
+}
+
+/**
+ * POST a new sale. `clientKey` (the order's stable idempotency key) rides
+ * along as `client_key`: a repeat POST with the same key — a Retry after a
+ * dropped connection whose first attempt actually landed — returns the
+ * ORIGINAL sale (HTTP 200) instead of creating a duplicate (201).
+ * `replayed` reports which one happened.
+ */
+export async function postSaleWithStatus(
+  payment: PaymentMethod,
+  items: SaleItemPayload[],
+  paid: 0 | 1 = 0,
+  clientKey?: string,
+): Promise<{ sale: Sale; replayed: boolean }> {
+  const body: {
+    payment: PaymentMethod;
+    items: SaleItemPayload[];
+    paid: 0 | 1;
+    client_key?: string;
+  } = { payment, items, paid };
+  if (isValidClientKey(clientKey)) body.client_key = clientKey;
+  const res = await authFetch("/api/sales", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw await apiErrorFrom(res, "/api/sales");
+  const sale = (await res.json()) as Sale;
+  return { sale, replayed: res.status === 200 && body.client_key !== undefined };
+}
+
 export async function postSale(
   payment: PaymentMethod,
   items: SaleItemPayload[],
   paid: 0 | 1 = 0,
+  clientKey?: string,
 ): Promise<Sale> {
-  const res = await authFetch("/api/sales", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ payment, items, paid }),
-  });
-  if (!res.ok) {
-    let message = `Request failed: ${res.status} /api/sales`;
-    try {
-      const body = (await res.json()) as { error?: unknown };
-      if (typeof body?.error === "string" && body.error !== "") {
-        message = body.error;
-      }
-    } catch {
-      // Keep the default status message when the body is not JSON.
-    }
-    throw new Error(message);
-  }
-  return (await res.json()) as Sale;
+  return (await postSaleWithStatus(payment, items, paid, clientKey)).sale;
 }

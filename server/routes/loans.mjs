@@ -1,15 +1,15 @@
 import {
-  addFrequency,
   isValidDateString,
   nextDateForDay,
   nowStamp,
 } from "../dates.mjs";
-import { isInt, parseId, sendError } from "../http.mjs";
+import { TEXT_MAX, cleanText, isInt, parseId, sendError } from "../http.mjs";
+import { LOAN_AMOUNT_DUE_SQL, advanceCycles } from "../loan-math.mjs";
 
 export function registerLoansRoutes(app, { db }) {
   // --- loans (money YOU owe; no interest or amortization) ---
   const LOAN_COLS =
-    "id, lender, principal_cents, balance_cents, installment_cents, due_date, due_day, frequency, end_date, alert_days, (SELECT COUNT(*)::int FROM loan_payments WHERE loan_id = loans.id) AS payment_count";
+    `id, lender, principal_cents, balance_cents, installment_cents, due_date, due_day, frequency, end_date, alert_days, cycle_paid_cents, ${LOAN_AMOUNT_DUE_SQL} AS amount_due_cents, (SELECT COUNT(*)::int FROM loan_payments WHERE loan_id = loans.id) AS payment_count`;
   const LOAN_PAYMENT_COLS = "id, loan_id, amount_cents, paid_at";
 
   async function loanRow(db, id) {
@@ -37,14 +37,17 @@ export function registerLoansRoutes(app, { db }) {
     end_date,
     alert_days,
   }) {
-    if (typeof lender !== "string" || lender.trim() === "") {
-      return "lender is required";
+    if (cleanText(lender, TEXT_MAX.name) === null) {
+      return `lender is required (at most ${TEXT_MAX.name} characters)`;
     }
     if (!isInt(principal_cents) || principal_cents < 0) {
       return "principal_cents must be a non-negative integer";
     }
     if (!isInt(balance_cents) || balance_cents < 0) {
       return "balance_cents must be a non-negative integer";
+    }
+    if (balance_cents > principal_cents) {
+      return "balance_cents cannot exceed principal_cents";
     }
     if (!isInt(installment_cents) || installment_cents <= 0) {
       return "installment_cents must be a positive integer";
@@ -134,54 +137,81 @@ export function registerLoansRoutes(app, { db }) {
     res.json(row);
   });
 
+  // Read-modify-write under a row lock, so an edit can never write back a
+  // balance that a concurrent payment has already changed.
   app.patch("/api/loans/:id", async (req, res) => {
     const id = parseId(req.params.id);
-    const current = id ? await loanRow(db, id) : undefined;
-    if (!current) return sendError(res, 404, "loan not found");
+    if (!id) return sendError(res, 404, "loan not found");
     const body = req.body ?? {};
-    const {
-      lender = current.lender,
-      principal_cents = current.principal_cents,
-      balance_cents = current.balance_cents,
-      installment_cents = current.installment_cents,
-      frequency = current.frequency,
-      end_date = current.end_date,
-      alert_days = current.alert_days,
-    } = body;
-    // due_date wins; due_day is the legacy input; otherwise keep current.
-    const due_date =
-      body.due_date !== undefined && body.due_date !== null
-        ? body.due_date
-        : body.due_day !== undefined && body.due_day !== null
-          ? resolveLoanDueDate(undefined, body.due_day)
-          : current.due_date;
-    const error = validateLoanFields({
-      lender,
-      principal_cents,
-      balance_cents,
-      installment_cents,
-      due_date,
-      frequency,
-      end_date,
-      alert_days,
-    });
-    if (error) return sendError(res, 400, error);
-    const dueDay = Number(due_date.slice(8, 10));
-    await db.run(
-      "UPDATE loans SET lender = ?, principal_cents = ?, balance_cents = ?, installment_cents = ?, due_date = ?, due_day = ?, frequency = ?, end_date = ?, alert_days = ? WHERE id = ?",
-      [
-        lender.trim(),
+    const outcome = await db.tx(async (tx) => {
+      const current = await tx.get(`SELECT ${LOAN_COLS} FROM loans WHERE id = ? FOR UPDATE`, [id]);
+      if (!current) return { status: 404, error: "loan not found" };
+      const {
+        lender = current.lender,
+        principal_cents = current.principal_cents,
+        balance_cents = current.balance_cents,
+        installment_cents = current.installment_cents,
+        frequency = current.frequency,
+        end_date = current.end_date,
+        alert_days = current.alert_days,
+      } = body;
+      // due_date wins; due_day is the legacy input; otherwise keep current.
+      const requestedDue =
+        body.due_date !== undefined && body.due_date !== null
+          ? body.due_date
+          : body.due_day !== undefined && body.due_day !== null
+            ? resolveLoanDueDate(undefined, body.due_day)
+            : current.due_date;
+      // LEDGER RULING: once payments exist, balance_cents is owned by the
+      // payments ledger (principal - payments). Editing it or the principal
+      // directly would make the cached balance disagree with the history.
+      if (
+        current.payment_count > 0 &&
+        (principal_cents !== current.principal_cents || balance_cents !== current.balance_cents)
+      ) {
+        return { status: 400, error: "loan has payment history; balance and principal are locked" };
+      }
+      const error = validateLoanFields({
+        lender,
         principal_cents,
         balance_cents,
         installment_cents,
-        due_date,
-        dueDay,
+        due_date: requestedDue,
         frequency,
         end_date,
         alert_days,
-        id,
-      ],
-    );
+      });
+      if (error) return { status: 400, error };
+      // A lowered installment may already be covered by this cycle's
+      // payments: advance the due date so amount due never goes negative.
+      const dueDay = Number(requestedDue.slice(8, 10));
+      const advanced = advanceCycles({
+        dueDate: requestedDue,
+        cyclePaid: current.cycle_paid_cents,
+        installment: installment_cents,
+        frequency,
+        dueDay,
+        endDate: end_date,
+      });
+      await tx.run(
+        "UPDATE loans SET lender = ?, principal_cents = ?, balance_cents = ?, installment_cents = ?, due_date = ?, due_day = ?, frequency = ?, end_date = ?, alert_days = ?, cycle_paid_cents = ? WHERE id = ?",
+        [
+          lender.trim(),
+          principal_cents,
+          balance_cents,
+          installment_cents,
+          advanced.dueDate,
+          frequency === "weekly" ? Number(advanced.dueDate.slice(8, 10)) : dueDay,
+          frequency,
+          end_date,
+          alert_days,
+          advanced.cyclePaid,
+          id,
+        ],
+      );
+      return { status: 200 };
+    });
+    if (outcome.error) return sendError(res, outcome.status, outcome.error);
     res.json(await loanRow(db, id));
   });
 
@@ -207,48 +237,72 @@ export function registerLoansRoutes(app, { db }) {
   });
 
   // A payment inserts the loan_payments row AND decrements the loan balance
-  // in ONE transaction so the ledger and the cached balance never diverge
-  // (same ruling shape as the Task 10 stock ledger).
+  // in ONE transaction, under a row lock, so the ledger and the cached
+  // balance never diverge and concurrent payments can't lose an update.
+  // CYCLE RULING: cycle_paid_cents accumulates payments toward the current
+  // installment. The due date advances one cycle each time the installment
+  // is covered (overpayments carry into the next cycle and can advance more
+  // than one). A partial payment keeps the installment due. Payoff (balance
+  // 0) leaves the due date where it was. The end date is inclusive: the next
+  // date may land exactly on it, never past it.
   app.post("/api/loans/:id/payments", async (req, res) => {
     const id = parseId(req.params.id);
-    const current = id ? await loanRow(db, id) : undefined;
-    if (!current) return sendError(res, 404, "loan not found");
+    if (!id) return sendError(res, 404, "loan not found");
     const { amount_cents } = req.body ?? {};
     if (!isInt(amount_cents) || amount_cents <= 0) {
       return sendError(res, 400, "amount_cents must be a positive integer");
     }
-    if (amount_cents > current.balance_cents) {
-      return sendError(res, 400, "payment exceeds outstanding balance");
-    }
-    const newBalance = current.balance_cents - amount_cents;
-    const { paymentId, dueDate } = await db.tx(async (tx) => {
+    const outcome = await db.tx(async (tx) => {
+      const loan = await tx.get(
+        "SELECT id, balance_cents, installment_cents, cycle_paid_cents, due_date, due_day, frequency, end_date FROM loans WHERE id = ? FOR UPDATE",
+        [id],
+      );
+      if (!loan) return { status: 404, error: "loan not found" };
+      if (amount_cents > loan.balance_cents) {
+        return { status: 400, error: "payment exceeds outstanding balance" };
+      }
+      const newBalance = loan.balance_cents - amount_cents;
+      let cyclePaid = loan.cycle_paid_cents + amount_cents;
+      let dueDate = loan.due_date;
+      if (newBalance === 0) {
+        cyclePaid = 0;
+      } else {
+        ({ dueDate, cyclePaid } = advanceCycles({
+          dueDate,
+          cyclePaid,
+          installment: loan.installment_cents,
+          frequency: loan.frequency,
+          dueDay: loan.due_day,
+          endDate: loan.end_date,
+        }));
+      }
       const info = await tx.run(
         "INSERT INTO loan_payments (loan_id, amount_cents, paid_at) VALUES (?, ?, ?) returning id",
         [id, amount_cents, nowStamp()],
       );
-      // While the balance remains, roll the due date one cycle forward. The
-      // end date is inclusive: the next date may land exactly on it, never
-      // past it. A payoff (balance 0) leaves the due date where it was.
-      let dueDate = current.due_date;
-      if (newBalance > 0) {
-        const nextDue = addFrequency(current.due_date, current.frequency);
-        if (current.end_date === null || nextDue <= current.end_date) {
-          dueDate = nextDue;
-        }
-      }
       await tx.run(
-        "UPDATE loans SET balance_cents = ?, due_date = ?, due_day = ? WHERE id = ?",
-        [newBalance, dueDate, Number(dueDate.slice(8, 10)), id],
+        // Monthly series keep due_day as their anchor day of month; weekly
+        // series just mirror the current due date's day.
+        "UPDATE loans SET balance_cents = ?, cycle_paid_cents = ?, due_date = ?, due_day = ? WHERE id = ?",
+        [
+          newBalance,
+          cyclePaid,
+          dueDate,
+          loan.frequency === "weekly" ? Number(dueDate.slice(8, 10)) : loan.due_day,
+          id,
+        ],
       );
-      return { paymentId: info.lastInsertRowid, dueDate };
+      return { status: 201, paymentId: info.lastInsertRowid, newBalance, dueDate, cyclePaid };
     });
+    if (outcome.error) return sendError(res, outcome.status, outcome.error);
     res.status(201).json({
       payment: await db.get(
         `SELECT ${LOAN_PAYMENT_COLS} FROM loan_payments WHERE id = ?`,
-        [paymentId],
+        [outcome.paymentId],
       ),
-      balance_cents: newBalance,
-      due_date: dueDate,
+      balance_cents: outcome.newBalance,
+      due_date: outcome.dueDate,
+      cycle_paid_cents: outcome.cyclePaid,
     });
   });
 

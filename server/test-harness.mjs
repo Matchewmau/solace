@@ -20,7 +20,6 @@ export async function createTestContext({ seed = true } = {}) {
     isProduction: false,
     secureCookies: false,
     sessionCookieName: "solace_session",
-    sessionTtlSeconds: 30 * 24 * 60 * 60,
   };
   const app = createApp({ db, config });
   const anon = request(app);

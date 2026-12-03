@@ -21,7 +21,7 @@ export function exportSqliteDb(db) {
     rows: derivedSaleDays(tables.sales.rows),
   };
   tables.sale_days.count = tables.sale_days.rows.length;
-  return buildSnapshot({ tables, source: "sqlite" });
+  return buildSnapshot({ tables, source: "sqlite", timeBasis: "utc" });
 }
 
 const invokedAsCli =

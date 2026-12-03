@@ -1,25 +1,30 @@
 import { useState } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../components/AuthProvider";
+import { SessionFallback } from "../components/RouteFallback";
+import { loginReturnPath } from "../lib/auth";
 import { Box, Button } from "../components/ui";
 
 /**
- * Shared staff login (username + password only). Post-login always lands
- * on /dashboard — no deep-link return. Visiting while logged in bounces
- * straight to /dashboard via the guard below.
+ * Shared staff login (username + password only). Post-login returns to the
+ * page the user was bounced from (router state `from`), else /dashboard.
+ * Visiting while logged in bounces the same way via the guard below. While
+ * the session is still unknown the brand shell shows with a connection line.
  */
 export default function LoginPage() {
-  const { loggedIn, ready, login } = useAuth();
+  const { loggedIn, ready, reconnecting, login } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const target = loginReturnPath(location.state);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
-  if (!ready) return null;
+  if (!ready) return <SessionFallback reconnecting={reconnecting} />;
   if (loggedIn) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={target} replace />;
   }
 
   async function submit(event: React.FormEvent) {
@@ -30,7 +35,7 @@ export default function LoginPage() {
     try {
       const result = await login(username, password);
       if (result.ok) {
-        navigate("/dashboard", { replace: true });
+        navigate(target, { replace: true });
       } else {
         setError(result.error ?? "Login failed.");
       }

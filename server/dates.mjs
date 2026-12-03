@@ -1,11 +1,20 @@
-export function nowStamp() {
-  return new Date().toISOString().slice(0, 19).replace("T", " ");
+// BUSINESS TIME RULING: the cafe runs on Asia/Manila time (UTC+8, no DST).
+// Every server stamp is Manila wall time "YYYY-MM-DD HH:MM:SS", so a stamp's
+// YYYY-MM-DD prefix is its Manila business day. Migration 0003 converted the
+// older UTC stamps. Date helpers below work on plain YYYY-MM-DD strings, so
+// lexicographic comparison is also chronological comparison.
+export const MANILA_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+export function manilaIso(now = new Date()) {
+  return new Date(now.getTime() + MANILA_OFFSET_MS).toISOString();
 }
 
-// Shared UTC date helpers: dates are plain YYYY-MM-DD strings so plain
-// lexicographic comparison is also chronological comparison.
-export function utcToday() {
-  return new Date().toISOString().slice(0, 10);
+export function nowStamp(now = new Date()) {
+  return manilaIso(now).slice(0, 19).replace("T", " ");
+}
+
+export function manilaToday(now = new Date()) {
+  return manilaIso(now).slice(0, 10);
 }
 
 export function addDays(date, n) {
@@ -47,11 +56,22 @@ export function clampedDate(year, month, day) {
 }
 
 // This month's clamped due day when it is on/after `from`, else next month's.
-export function nextDateForDay(dueDay, from = utcToday()) {
+export function nextDateForDay(dueDay, from = manilaToday()) {
   const year = Number(from.slice(0, 4));
   const month = Number(from.slice(5, 7));
   const thisMonth = clampedDate(year, month, dueDay);
   return thisMonth >= from ? thisMonth : clampedDate(year, month + 1, dueDay);
+}
+
+// Next due date of a recurring bill/loan. Monthly cycles re-anchor on the
+// series' original day of month (dueDay), so Jan 31 -> Feb 28 -> Mar 31
+// instead of drifting to the 28th forever. Weekly cycles step 7 days.
+export function nextDueDate(date, frequency, dueDay) {
+  if (frequency === "weekly") return addDays(date, 7);
+  const year = Number(date.slice(0, 4));
+  const month = Number(date.slice(5, 7));
+  const anchor = Number.isInteger(dueDay) ? dueDay : Number(date.slice(8, 10));
+  return clampedDate(year, month + 1, anchor);
 }
 
 export function addFrequency(date, frequency) {

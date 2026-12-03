@@ -6,6 +6,7 @@ import {
   type DueAlert,
   type DueAlertKind,
 } from "../api/alerts";
+import { manilaToday } from "../lib/dates";
 import { formatPeso } from "../lib/formatPeso";
 
 /**
@@ -31,10 +32,6 @@ const LEDGER: Record<DueAlertKind, { to: string; name: string }> = {
   loan: { to: "/finance/loans", name: "loans" },
   payable: { to: "/finance/payables", name: "payables" },
 };
-
-function utcToday(): string {
-  return new Date().toISOString().slice(0, 10);
-}
 
 interface Dismissals {
   date: string;
@@ -78,7 +75,7 @@ export default function DueAlerts() {
   const onPos = pathname === "/pos";
   const [open, setOpen] = useState(!onPos);
   const [dismissed, setDismissed] = useState<Dismissals>(readDismissed);
-  const today = utcToday();
+  const today = manilaToday();
   const activeKeys = dismissed.date === today ? dismissed.keys : [];
 
   useEffect(() => {
@@ -99,7 +96,7 @@ export default function DueAlerts() {
   if (visible.length === 0) return null;
 
   function persist(keys: string[]): void {
-    const day = utcToday();
+    const day = manilaToday();
     const base = dismissed.date === day ? dismissed.keys : [];
     const next = [...new Set([...base, ...keys])];
     setDismissed({ date: day, keys: next });

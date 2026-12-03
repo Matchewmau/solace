@@ -14,3 +14,6 @@ docs/superpowers/plans/
 solace-export-*.json
 solace-backup-*.json
 .vercel
+# Real cafe data exports and converted snapshots. Never commit.
+export/
+solace-snapshot*.json

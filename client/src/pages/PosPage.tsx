@@ -5,7 +5,16 @@ import {
   fetchCategories,
   type MenuItem,
 } from "../api/menu";
-import { deleteSale, patchSalePaid, postSale, putSaleItems, utcToday } from "../api/sales";
+import {
+  deleteSale,
+  patchSalePaid,
+  postSaleWithStatus,
+  putSaleItems,
+  type Sale,
+  type SaleItemPayload,
+} from "../api/sales";
+import { errorStatus, isNetworkError } from "../lib/http";
+import { useBusinessDay } from "../lib/dates";
 import { formatPeso } from "../lib/formatPeso";
 import { formatVariantLabel } from "../lib/variants";
 import { cartTotalCents, useOrders, type Order } from "../store/orders";
@@ -26,6 +35,33 @@ const categoryButton = (pressed: boolean) =>
       : "border-ink/30 hover:border-ink/60 hover:bg-ink/[0.04]"
   }`;
 
+/** Shown when Done may or may not have reached the server. */
+export const CHECKOUT_UNCERTAIN_MESSAGE =
+  "Couldn't reach the server. The sale may already be saved — tapping Retry is safe.";
+
+/**
+ * Checkout error copy. A dropped connection or timeout (and a 5xx, e.g. a
+ * gateway timeout on a cold start) leaves the outcome unknown; the order's
+ * idempotency key makes Retry safe, so say so instead of "Failed to fetch".
+ */
+function checkoutErrorMessage(err: unknown): string {
+  if (isNetworkError(err)) return CHECKOUT_UNCERTAIN_MESSAGE;
+  const status = errorStatus(err);
+  if (status !== null && status >= 500) {
+    return `Server error (${status}). The sale may already be saved — tapping Retry is safe.`;
+  }
+  return err instanceof Error && err.message !== "" ? err.message : "Checkout failed.";
+}
+
+/** Same lines (item + variant + qty), ignoring order. */
+function sameLines(sale: Sale, lines: SaleItemPayload[]): boolean {
+  const key = (line: { menu_item_id: number; variant?: string | null; qty: number }) =>
+    `${line.menu_item_id}:${line.variant ?? ""}:${line.qty}`;
+  const a = (sale.items ?? []).map(key).sort();
+  const b = lines.map(key).sort();
+  return a.length === b.length && a.every((entry, index) => entry === b[index]);
+}
+
 /**
  * One order tab, shared by the desktop rail (lg+) and the phone chips row.
  *
@@ -37,14 +73,19 @@ function OrderTab({
   items,
   selected,
   celebrating,
+  today,
   onSelect,
 }: {
   order: Order;
   items: MenuItem[];
   selected: boolean;
   celebrating: boolean;
+  /** Current business day; a held tab from another day says so. */
+  today: string;
   onSelect: () => void;
 }) {
+  const fromOtherDay =
+    order.fromDay !== undefined && order.fromDay !== today ? order.fromDay : null;
   const count = order.lines.reduce((sum, line) => sum + line.qty, 0);
   const paid = order.sale?.paid === 1;
   const status =
@@ -81,11 +122,19 @@ function OrderTab({
             {paid ? "Paid" : "Unpaid"} ·{" "}
             {formatPeso(order.sale?.total_cents ?? 0)}
           </span>
+          {fromOtherDay !== null ? (
+            <span className="text-xs font-normal">from {fromOtherDay}</span>
+          ) : null}
         </>
       ) : (
-        <span>
-          Open · {count} items · {formatPeso(cartTotalCents(order.lines, items))}
-        </span>
+        <>
+          <span>
+            Open · {count} items · {formatPeso(cartTotalCents(order.lines, items))}
+          </span>
+          {fromOtherDay !== null ? (
+            <span className="text-xs font-normal">from {fromOtherDay}</span>
+          ) : null}
+        </>
       )}
     </button>
   );
@@ -152,7 +201,7 @@ export default function PosPage() {
   // date, matching GET /api/sales/summary. Shop hours 2pm-10pm PHT always
   // fall inside one UTC date, so UTC prefix filtering is exact. Today and
   // History live on their own pages (/today, /history) now.
-  const today = useMemo(() => utcToday(), []);
+  const today = useBusinessDay();
   const queryClient = useQueryClient();
 
   // Finalized-tab settlement toggle. Marking paid (cash or GCash) settles the
@@ -264,14 +313,31 @@ export default function PosPage() {
         );
         completeOrder(order.key, updated);
       } else {
-        const completed = await postSale(
+        const lines: SaleItemPayload[] = order.lines.map((line) => ({
+          menu_item_id: line.menu_item_id,
+          qty: line.qty,
+          variant: line.variant,
+        }));
+        // The order's stable clientKey makes this POST idempotent: if an
+        // earlier attempt landed but its answer was lost, the server hands
+        // back that original sale instead of creating a duplicate.
+        const { sale: posted, replayed } = await postSaleWithStatus(
           order.payment,
-          order.lines.map((line) => ({
-            menu_item_id: line.menu_item_id,
-            qty: line.qty,
-            variant: line.variant,
-          })),
+          lines,
+          0,
+          order.clientKey,
         );
+        let completed = posted;
+        // The cart changed after a lost attempt: bring the original (still
+        // unpaid) sale in line with what is on screen now.
+        if (
+          replayed &&
+          posted.paid !== 1 &&
+          posted.voided !== 1 &&
+          (posted.payment !== order.payment || !sameLines(posted, lines))
+        ) {
+          completed = await putSaleItems(posted.id, lines, order.payment);
+        }
         completeOrder(order.key, completed);
       }
       // Open the next order immediately, but keep the finished receipt in
@@ -282,7 +348,7 @@ export default function PosPage() {
       // A fresh sale belongs to today's panel — refresh summary + list.
       void queryClient.invalidateQueries({ queryKey: ["sales"] });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Checkout failed.");
+      setError(checkoutErrorMessage(err));
     } finally {
       checkoutBusy.current = false;
       setPending(false);
@@ -603,7 +669,11 @@ export default function PosPage() {
           role="status"
           className="flex items-center justify-between gap-3 border-b border-ink/10 bg-accent-soft/15 px-4 py-2"
         >
-          <p className="text-sm font-semibold">New day — Order #1 starts fresh</p>
+          <p className="text-sm font-semibold">
+            {orders.some((order) => order.fromDay !== undefined && order.fromDay !== today)
+              ? "New day — unpaid tabs from earlier days are kept; new orders start fresh"
+              : "New day — Order #1 starts fresh"}
+          </p>
           <button
             type="button"
             onClick={dismissRolloverCue}
@@ -642,6 +712,7 @@ export default function PosPage() {
                 items={items}
                 selected={order.key === active.key}
                 celebrating={order.key === celebrating}
+                today={today}
                 onSelect={() => switchTab(order.key)}
               />
             ))}
@@ -671,6 +742,7 @@ export default function PosPage() {
                     items={items}
                     selected={order.key === active.key}
                     celebrating={order.key === celebrating}
+                    today={today}
                     onSelect={() => switchTab(order.key)}
                   />
                 ))}

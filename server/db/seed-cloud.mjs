@@ -7,8 +7,8 @@ export async function seedMenu(db) {
     for (const group of MENU) {
       sort += 1;
       const category = await tx.run(
-        "insert into categories (name, sort) values (?, ?) returning id",
-        [group.category, sort],
+        "insert into categories (name, sort, has_variants) values (?, ?, ?) returning id",
+        [group.category, sort, group.category === "Food" ? 1 : 0],
       );
       for (const item of group.items) {
         await tx.run(

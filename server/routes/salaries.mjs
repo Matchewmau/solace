@@ -1,5 +1,5 @@
 import { nowStamp } from "../dates.mjs";
-import { parseId, sendError, validateMoney } from "../http.mjs";
+import { cleanText, parseId, sendError, TEXT_MAX, validateMoney } from "../http.mjs";
 
 export function registerSalariesRoutes(app, { db }) {
   // --- salaries (paid salary ledger; paid_at is server-stamped) ---
@@ -10,13 +10,13 @@ export function registerSalariesRoutes(app, { db }) {
   }
 
   function validateSalaryFields({ name, amount_cents, note }) {
-    if (typeof name !== "string" || name.trim() === "") {
+    if (cleanText(name, TEXT_MAX.name) === null) {
       return "name is required";
     }
     if (!validateMoney(amount_cents)) {
       return "amount_cents must be a non-negative integer";
     }
-    if (typeof note !== "string") {
+    if (typeof note !== "string" || note.length > TEXT_MAX.note) {
       return "note must be a string";
     }
     return null;
@@ -29,7 +29,7 @@ export function registerSalariesRoutes(app, { db }) {
   });
 
   app.post("/api/salaries", async (req, res) => {
-    // No date input: every logged salary is stamped at insert time (UTC).
+    // No date input: every logged salary is stamped at insert time (Manila wall time).
     const { name, amount_cents, note = "" } = req.body ?? {};
     const error = validateSalaryFields({ name, amount_cents, note });
     if (error) return sendError(res, 400, error);

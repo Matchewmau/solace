@@ -5,7 +5,7 @@ import {
   ORDERS_STORAGE_KEY,
   useOrders,
 } from "./orders";
-import { utcToday, type Sale } from "../api/sales";
+import { manilaToday, type Sale } from "../api/sales";
 import type { MenuItem } from "../api/menu";
 
 function resetOrders() {
@@ -21,10 +21,11 @@ function resetOrders() {
         sale: null,
         dailySeq: null,
         tempNo: 1,
+        clientKey: "ck-1",
       },
     ],
     activeKey: "order-1",
-    day: utcToday(),
+    day: manilaToday(),
     rolloverCue: false,
   });
 }
@@ -394,7 +395,7 @@ describe("orders store", () => {
       activeKey: string;
       orders: unknown[];
     };
-    expect(snapshot.utcDate).toBe(utcToday());
+    expect(snapshot.utcDate).toBe(manilaToday());
     expect(snapshot.activeKey).toBe("order-1");
     expect(snapshot.orders).toHaveLength(1);
     expect(snapshot.orders[0]).toMatchObject({ key: "order-1", tempNo: 1 });
@@ -403,7 +404,7 @@ describe("orders store", () => {
   it("loadOrdersSnapshot restores same-day tabs and reaps empty temps", () => {
     const raw = JSON.stringify({
       version: 1,
-      utcDate: utcToday(),
+      utcDate: manilaToday(),
       activeKey: "order-2",
       orders: [
         {
@@ -438,7 +439,7 @@ describe("orders store", () => {
         },
       ],
     });
-    const loaded = loadOrdersSnapshot(raw, utcToday());
+    const loaded = loadOrdersSnapshot(raw, manilaToday());
     expect(loaded?.orders.map((o) => o.key)).toEqual(["order-2", "order-3"]);
     expect(loaded?.activeKey).toBe("order-2");
     expect(loaded?.orders[1]).toMatchObject({ label: "Order #5", dailySeq: 5 });
@@ -447,7 +448,7 @@ describe("orders store", () => {
   it("loadOrdersSnapshot recomputes stored labels that disagree with the numbers", () => {
     const raw = JSON.stringify({
       version: 1,
-      utcDate: utcToday(),
+      utcDate: manilaToday(),
       activeKey: "order-3",
       orders: [
         {
@@ -472,7 +473,7 @@ describe("orders store", () => {
         },
       ],
     });
-    const loaded = loadOrdersSnapshot(raw, utcToday());
+    const loaded = loadOrdersSnapshot(raw, manilaToday());
     expect(loaded?.orders.map((o) => o.label)).toEqual([
       "Order #5",
       "Order #2",
@@ -482,7 +483,7 @@ describe("orders store", () => {
   it("loadOrdersSnapshot falls back when the stored active key is gone", () => {
     const raw = JSON.stringify({
       version: 1,
-      utcDate: utcToday(),
+      utcDate: manilaToday(),
       activeKey: "order-9",
       orders: [
         {
@@ -497,11 +498,11 @@ describe("orders store", () => {
         },
       ],
     });
-    const loaded = loadOrdersSnapshot(raw, utcToday());
+    const loaded = loadOrdersSnapshot(raw, manilaToday());
     expect(loaded?.activeKey).toBe("order-2");
   });
 
-  it("loadOrdersSnapshot drops everything when the UTC date changes", () => {
+  it("loadOrdersSnapshot drops never-posted carts when the business day changes", () => {
     const raw = JSON.stringify({
       version: 1,
       utcDate: "2020-01-01",
@@ -519,19 +520,19 @@ describe("orders store", () => {
         },
       ],
     });
-    expect(loadOrdersSnapshot(raw, utcToday())).toBeNull();
+    expect(loadOrdersSnapshot(raw, manilaToday())).toBeNull();
   });
 
   it("loadOrdersSnapshot rejects corrupt snapshots", () => {
-    expect(loadOrdersSnapshot(null, utcToday())).toBeNull();
-    expect(loadOrdersSnapshot("not-json", utcToday())).toBeNull();
+    expect(loadOrdersSnapshot(null, manilaToday())).toBeNull();
+    expect(loadOrdersSnapshot("not-json", manilaToday())).toBeNull();
     expect(
-      loadOrdersSnapshot(JSON.stringify({ version: 2 }), utcToday()),
+      loadOrdersSnapshot(JSON.stringify({ version: 2 }), manilaToday()),
     ).toBeNull();
     expect(
       loadOrdersSnapshot(
-        JSON.stringify({ version: 1, utcDate: utcToday(), orders: [], activeKey: "order-1" }),
-        utcToday(),
+        JSON.stringify({ version: 1, utcDate: manilaToday(), orders: [], activeKey: "order-1" }),
+        manilaToday(),
       ),
     ).toBeNull();
   });
@@ -614,7 +615,7 @@ describe("orders store variant lines", () => {
     const raw = localStorage.getItem(ORDERS_STORAGE_KEY);
     expect(raw).not.toBeNull();
 
-    const loaded = loadOrdersSnapshot(raw, utcToday());
+    const loaded = loadOrdersSnapshot(raw, manilaToday());
     expect(loaded?.orders[0].lines).toEqual([
       { menu_item_id: siomaiId, variant: "Fried", qty: 1 },
       { menu_item_id: siomaiId, variant: "Steamed", qty: 1 },
@@ -624,7 +625,7 @@ describe("orders store variant lines", () => {
   it("sanitize defaults a missing stored variant to null (pre-variant snapshots)", () => {
     const raw = JSON.stringify({
       version: 1,
-      utcDate: utcToday(),
+      utcDate: manilaToday(),
       activeKey: "order-2",
       orders: [
         {
@@ -643,7 +644,7 @@ describe("orders store variant lines", () => {
         },
       ],
     });
-    const loaded = loadOrdersSnapshot(raw, utcToday());
+    const loaded = loadOrdersSnapshot(raw, manilaToday());
     expect(loaded?.orders[0].lines).toEqual([
       { menu_item_id: 3, variant: "Fried", qty: 2 },
       { menu_item_id: 3, variant: "Steamed", qty: 1 },
@@ -675,7 +676,7 @@ describe("orders store cross-tab sync and day rollover", () => {
   it("a storage event from another tab replaces the rail", () => {
     const raw = JSON.stringify({
       version: 1,
-      utcDate: utcToday(),
+      utcDate: manilaToday(),
       activeKey: "order-2",
       orders: [
         {
@@ -725,7 +726,7 @@ describe("orders store cross-tab sync and day rollover", () => {
     useOrders.setState({ day: "2000-01-01", rolloverCue: false });
     const raw = JSON.stringify({
       version: 1,
-      utcDate: utcToday(),
+      utcDate: manilaToday(),
       activeKey: "order-9",
       orders: [
         {
@@ -748,7 +749,7 @@ describe("orders store cross-tab sync and day rollover", () => {
       }),
     );
 
-    expect(useOrders.getState().day).toBe(utcToday());
+    expect(useOrders.getState().day).toBe(manilaToday());
     expect(keys()).toEqual(["order-9"]);
   });
 
@@ -793,7 +794,7 @@ describe("orders store cross-tab sync and day rollover", () => {
     vi.useFakeTimers();
     try {
       // Set up a rail on 2026-10-17 with a line the new day must not carry.
-      vi.setSystemTime("2026-10-17T23:30:00Z");
+      vi.setSystemTime("2026-10-17T15:30:00Z"); // 23:30 Manila
       useOrders.setState({ day: "2026-10-17", rolloverCue: false });
       useOrders.getState().addItem("order-1", 2);
       expect(order("order-1").lines).toEqual([
@@ -802,7 +803,7 @@ describe("orders store cross-tab sync and day rollover", () => {
       expect(useOrders.getState().day).toBe("2026-10-17");
 
       // The day turns; the first touch resets the rail before it lands.
-      vi.setSystemTime("2026-10-18T01:00:00Z");
+      vi.setSystemTime("2026-10-17T17:00:00Z"); // 01:00 Manila, next business day
       useOrders.getState().addItem("order-1", 1);
 
       const state = useOrders.getState();
@@ -828,7 +829,248 @@ describe("orders store cross-tab sync and day rollover", () => {
     const raw = localStorage.getItem(ORDERS_STORAGE_KEY) as string;
     expect(raw).not.toBeNull();
     const snapshot = JSON.parse(raw) as { utcDate: string };
-    expect(snapshot.utcDate).toBe(utcToday());
-    expect(useOrders.getState().day).toBe(utcToday());
+    expect(snapshot.utcDate).toBe(manilaToday());
+    expect(useOrders.getState().day).toBe(manilaToday());
+  });
+});
+
+describe("orders store idempotency key", () => {
+  it("every new order gets its own valid clientKey", () => {
+    useOrders.getState().addItem("order-1", 1);
+    useOrders.getState().addOrder();
+    const [first, second] = useOrders.getState().orders;
+    expect(second.clientKey).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(second.clientKey).not.toBe(first.clientKey);
+  });
+
+  it("persists the clientKey with the order and restores it on load", () => {
+    useOrders.getState().addItem("order-1", 1);
+    const key = order("order-1").clientKey;
+    const raw = localStorage.getItem(ORDERS_STORAGE_KEY);
+    const loaded = loadOrdersSnapshot(raw, manilaToday());
+    expect(loaded?.orders[0].clientKey).toBe(key);
+  });
+
+  it("mints a key for stored snapshots that predate it (or carry a bad one)", () => {
+    const raw = JSON.stringify({
+      version: 1,
+      utcDate: manilaToday(),
+      activeKey: "order-1",
+      orders: [
+        {
+          key: "order-1",
+          label: "Order #1",
+          lines: [{ menu_item_id: 1, qty: 1 }],
+          payment: "cash",
+          status: "open",
+          sale: null,
+          dailySeq: null,
+          tempNo: 1,
+        },
+        {
+          key: "order-2",
+          label: "Order #2",
+          lines: [{ menu_item_id: 1, qty: 1 }],
+          payment: "cash",
+          status: "open",
+          sale: null,
+          dailySeq: null,
+          tempNo: 2,
+          clientKey: "not a valid key!",
+        },
+      ],
+    });
+    const loaded = loadOrdersSnapshot(raw, manilaToday());
+    for (const loadedOrder of loaded?.orders ?? []) {
+      expect(loadedOrder.clientKey).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    }
+    expect(loaded?.orders).toHaveLength(2);
+  });
+
+  it("the key stays put while the cart is edited and rotates once a sale binds", () => {
+    const key = order("order-1").clientKey;
+    useOrders.getState().addItem("order-1", 1);
+    useOrders.getState().setQty("order-1", 1, null, 3);
+    useOrders.getState().setPayment("order-1", "gcash");
+    expect(order("order-1").clientKey).toBe(key);
+
+    useOrders.getState().completeOrder("order-1", saleFixture());
+    expect(order("order-1").clientKey).not.toBe(key);
+  });
+
+  it("clearOrder keeps an unposted cart's key but never reuses a spent one", () => {
+    useOrders.getState().addItem("order-1", 1);
+    const unposted = order("order-1").clientKey;
+    useOrders.getState().clearOrder("order-1");
+    // A maybe-landed POST from this cart must still dedupe on Retry.
+    expect(order("order-1").clientKey).toBe(unposted);
+
+    useOrders.getState().addItem("order-1", 1);
+    useOrders.getState().completeOrder("order-1", saleFixture());
+    const afterSale = order("order-1").clientKey;
+    useOrders.getState().clearOrder("order-1");
+    expect(order("order-1").clientKey).not.toBe(afterSale);
+    expect(order("order-1").clientKey).not.toBe(unposted);
+  });
+
+  it("openSaleTab gives the bound tab a fresh key", () => {
+    useOrders.getState().addItem("order-1", 1);
+    useOrders.getState().openSaleTab(saleFixture({ id: 41, daily_seq: 9 }));
+    expect(order("order-sale-41").clientKey).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(order("order-sale-41").clientKey).not.toBe(order("order-1").clientKey);
+  });
+});
+
+describe("orders store held tabs across the day change", () => {
+  function staleSnapshot() {
+    return JSON.stringify({
+      version: 1,
+      utcDate: "2026-10-17",
+      activeKey: "order-2",
+      orders: [
+        {
+          key: "order-1",
+          label: "Order #1",
+          lines: [{ menu_item_id: 1, qty: 1 }],
+          payment: "cash",
+          status: "open",
+          sale: null,
+          dailySeq: null,
+          tempNo: 1,
+          clientKey: "cart-key",
+        },
+        {
+          key: "order-2",
+          label: "Order #7",
+          lines: [{ menu_item_id: 2, qty: 2 }],
+          payment: "gcash",
+          status: "done",
+          sale: saleFixture({
+            id: 70,
+            daily_seq: 7,
+            paid: 0,
+            created_at: "2026-10-17 21:40:00",
+          }),
+          dailySeq: 7,
+          tempNo: 2,
+          clientKey: "held-key",
+        },
+        {
+          key: "order-3",
+          label: "Order #8",
+          lines: [{ menu_item_id: 1, qty: 1 }],
+          payment: "cash",
+          status: "done",
+          sale: saleFixture({ id: 71, daily_seq: 8, paid: 1 }),
+          dailySeq: 8,
+          tempNo: 3,
+          clientKey: "paid-key",
+        },
+        {
+          key: "order-4",
+          label: "Order #9",
+          lines: [{ menu_item_id: 1, qty: 1 }],
+          payment: "cash",
+          status: "done",
+          sale: saleFixture({ id: 72, daily_seq: 9, paid: 0, voided: 1 }),
+          dailySeq: 9,
+          tempNo: 4,
+          clientKey: "void-key",
+        },
+      ],
+    });
+  }
+
+  it("loadOrdersSnapshot carries unpaid held sales into the new day", () => {
+    const loaded = loadOrdersSnapshot(staleSnapshot(), "2026-10-18");
+    expect(loaded?.rolledOver).toBe(true);
+    // The open cart, the paid tab and the voided tab are gone; the held
+    // unpaid sale survives untouched plus one fresh temp for the next cart.
+    // (temp numbers skip the held daily number, so the keys never clash).
+    expect(loaded?.orders.map((o) => o.key)).toEqual(["order-2", "order-8"]);
+    const held = loaded?.orders[0];
+    expect(held).toMatchObject({
+      label: "Order #7",
+      dailySeq: 7,
+      status: "done",
+      fromDay: "2026-10-17",
+      clientKey: "held-key",
+    });
+    expect(held?.sale?.id).toBe(70);
+    // Fresh temp: numbered past the held tab, selected, no day flag.
+    const fresh = loaded?.orders[1];
+    expect(fresh).toMatchObject({ status: "open", lines: [], sale: null });
+    expect(fresh?.fromDay).toBeUndefined();
+    expect(loaded?.activeKey).toBe(fresh?.key);
+  });
+
+  it("a carried tab keeps its original day across later loads", () => {
+    const first = loadOrdersSnapshot(staleSnapshot(), "2026-10-18");
+    const raw = JSON.stringify({
+      version: 1,
+      utcDate: "2026-10-18",
+      activeKey: first?.activeKey,
+      orders: first?.orders,
+    });
+    const same = loadOrdersSnapshot(raw, "2026-10-18");
+    expect(same?.rolledOver).toBe(false);
+    expect(same?.orders[0].fromDay).toBe("2026-10-17");
+    const next = loadOrdersSnapshot(raw, "2026-10-19");
+    expect(next?.orders[0].fromDay).toBe("2026-10-17");
+  });
+
+  it("the write guard keeps held unpaid sales and resets only new carts", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime("2026-10-17T15:30:00Z"); // 23:30 Manila
+      useOrders.setState({ day: "2026-10-17", rolloverCue: false });
+      useOrders.getState().addItem("order-1", 2);
+      useOrders.getState().completeOrder(
+        "order-1",
+        saleFixture({ id: 80, daily_seq: 12, paid: 0, created_at: "2026-10-17 23:20:00" }),
+      );
+      useOrders.getState().addOrder();
+      const cartKey = useOrders.getState().activeKey;
+      useOrders.getState().addItem(cartKey, 1);
+      // The cashier is looking at the unpaid receipt when the day turns.
+      useOrders.getState().setActive("order-1");
+      expect(keys()).toEqual(["order-1", cartKey]);
+
+      vi.setSystemTime("2026-10-17T17:00:00Z"); // 01:00 Manila, next day
+      // Settling the held receipt still lands on its tab after the rollover.
+      useOrders.getState().updateSale(
+        "order-1",
+        saleFixture({ id: 80, daily_seq: 12, paid: 1, created_at: "2026-10-17 23:20:00" }),
+      );
+
+      const state = useOrders.getState();
+      expect(state.day).toBe("2026-10-18");
+      expect(state.rolloverCue).toBe(true);
+      expect(state.activeKey).toBe("order-1");
+      expect(state.orders).toHaveLength(2);
+      expect(order("order-1")).toMatchObject({
+        label: "Order #12",
+        dailySeq: 12,
+        fromDay: "2026-10-17",
+      });
+      expect(order("order-1").sale?.paid).toBe(1);
+      // The never-posted cart reset to one fresh, empty temp.
+      const fresh = state.orders[1];
+      expect(fresh).toMatchObject({ status: "open", lines: [], sale: null });
+      expect(fresh.label).not.toBe("Order #12");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a stale-day snapshot from another tab is not adopted", () => {
+    const before = useOrders.getState().orders;
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: ORDERS_STORAGE_KEY,
+        newValue: staleSnapshot(),
+      }),
+    );
+    expect(useOrders.getState().orders).toBe(before);
   });
 });

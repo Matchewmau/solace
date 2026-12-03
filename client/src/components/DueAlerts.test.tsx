@@ -1,3 +1,4 @@
+import { manilaToday } from "../lib/dates";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   act,
@@ -13,7 +14,7 @@ import type { DueAlert } from "../api/alerts";
 
 const DISMISS_KEY = "solace:due-alerts:dismissed:v1";
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => manilaToday();
 
 const alerts: DueAlert[] = [
   {

@@ -1,4 +1,5 @@
-import { isValidDateString, utcToday } from "../dates.mjs";
+import { LOAN_AMOUNT_DUE_SQL } from "../loan-math.mjs";
+import { isValidDateString, manilaToday } from "../dates.mjs";
 import { sendError } from "../http.mjs";
 
 export function registerDueAlertsRoutes(app, { db }) {
@@ -32,7 +33,7 @@ export function registerDueAlertsRoutes(app, { db }) {
     }
 
     for (const loan of await db.all(
-      "SELECT id, lender, installment_cents, due_date, alert_days FROM loans WHERE balance_cents > 0",
+      `SELECT id, lender, ${LOAN_AMOUNT_DUE_SQL} AS amount_due_cents, due_date, alert_days FROM loans WHERE balance_cents > 0`,
     )) {
       const days_until = daysUntil(loan.due_date);
       if (days_until <= loan.alert_days || days_until < 0) {
@@ -41,7 +42,8 @@ export function registerDueAlertsRoutes(app, { db }) {
           kind: "loan",
           id: loan.id,
           label: loan.lender,
-          amount_cents: loan.installment_cents,
+          // Still owed this cycle (net of partial payments, capped at balance).
+          amount_cents: loan.amount_due_cents,
           due_date: loan.due_date,
           days_until,
           overdue: days_until < 0,
@@ -79,7 +81,7 @@ export function registerDueAlertsRoutes(app, { db }) {
 
   app.get("/api/due-alerts", async (req, res) => {
     const date =
-      req.query.date === undefined ? utcToday() : String(req.query.date);
+      req.query.date === undefined ? manilaToday() : String(req.query.date);
     if (!isValidDateString(date)) {
       return sendError(res, 400, "date must be YYYY-MM-DD");
     }

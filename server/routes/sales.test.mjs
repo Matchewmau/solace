@@ -1,3 +1,4 @@
+import { addDays, manilaToday } from "../dates.mjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestContext } from "../test-harness.mjs";
 
@@ -115,7 +116,7 @@ describe("sales void/edit + daily summary (Task 8)", () => {
   });
   afterAll(() => ctxSummary.close());
 
-  const today = () => new Date().toISOString().slice(0, 10);
+  const today = () => manilaToday();
 
   it("setup: category + two active items", async () => {
     const cat = await ctxSummary.api
@@ -136,7 +137,7 @@ describe("sales void/edit + daily summary (Task 8)", () => {
     ).body;
   });
 
-  it("summary filters by UTC date prefix; empty day is zeros; malformed date -> 400", async () => {
+  it("summary filters by business-date prefix; empty day is zeros; malformed date -> 400", async () => {
     await ctxSummary.db.run(
       "insert into sales (total_cents, payment, created_at) values (?, ?, ?)",
       [4200, "cash", "2000-01-05 10:00:00"],
@@ -168,7 +169,7 @@ describe("sales void/edit + daily summary (Task 8)", () => {
       voided_count: 0,
     });
 
-    // The backdated sale must not leak into today's UTC-date summary.
+    // The backdated sale must not leak into today's summary.
     const current = await ctxSummary.api
       .get(`/api/sales/summary?date=${today()}`)
       .expect(200);
@@ -183,7 +184,7 @@ describe("sales void/edit + daily summary (Task 8)", () => {
     }
   });
 
-  it("summary defaults to today's UTC date and is not captured by /:id", async () => {
+  it("summary defaults to today's Manila date and is not captured by /:id", async () => {
     const fallback = await ctxSummary.api.get("/api/sales/summary").expect(200);
     expect(fallback.body.date).toBe(today());
     expect(fallback.body).toHaveProperty("cash_total_cents");
@@ -235,7 +236,7 @@ describe("sales void/edit (Task 9)", () => {
   });
   afterAll(() => ctxEdit.close());
 
-  const today = () => new Date().toISOString().slice(0, 10);
+  const today = () => manilaToday();
 
   it("setup: category + two active items", async () => {
     const cat = await ctxEdit.api
@@ -438,7 +439,7 @@ describe("daily order numbers", () => {
     }
   }
 
-  it("POST assigns daily_seq 1,2 per UTC day", async () => {
+  it("POST assigns daily_seq 1,2 per business day", async () => {
     await withFreshContext(async ({ api: freshApi }) => {
       const cat = await freshApi
         .post("/api/categories")
@@ -469,7 +470,7 @@ describe("daily order numbers", () => {
     });
   });
 
-  it("UTC day rollover resets daily_seq: prior-day rows never consume today's numbers", async () => {
+  it("Business-day rollover resets daily_seq: prior-day rows never consume today's numbers", async () => {
     await withFreshContext(async ({ api: freshApi, db }) => {
       const cat = await freshApi
         .post("/api/categories")
@@ -485,10 +486,8 @@ describe("daily order numbers", () => {
           })
           .expect(201)
       ).body;
-      const oldDate = new Date(Date.now() - 86400000)
-        .toISOString()
-        .slice(0, 10);
-      const today = new Date().toISOString().slice(0, 10);
+      const oldDate = addDays(manilaToday(), -1);
+      const today = manilaToday();
       await db.run(
         "insert into sales (total_cents, payment, created_at) values (?, ?, ?)",
         [4200, "cash", `${oldDate} 10:00:00`],

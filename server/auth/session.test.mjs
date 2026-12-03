@@ -15,12 +15,16 @@ describe("session tokens", () => {
   it("round-trips a valid token", async () => {
     const token = await createSessionToken(config);
     expect(await verifySessionToken(token, config)).toBe(true);
-    expect(SESSION_TTL_SECONDS).toBe(30 * 24 * 60 * 60);
+    expect(SESSION_TTL_SECONDS).toBe(14 * 24 * 60 * 60);
   });
 
   it("rejects a tampered token", async () => {
     const token = await createSessionToken(config);
-    const tampered = `${token.slice(0, -1)}${token.endsWith("a") ? "b" : "a"}`;
+    // Flip a character in the MIDDLE of the signature. The last base64url
+    // character of a 32-byte HMAC carries 2 unused padding bits, so editing
+    // it can decode to the same bytes and the test would flake.
+    const sig = token.lastIndexOf(".") + 5;
+    const tampered = `${token.slice(0, sig)}${token[sig] === "A" ? "B" : "A"}${token.slice(sig + 1)}`;
     expect(await verifySessionToken(tampered, config)).toBe(false);
   });
 
@@ -43,5 +47,10 @@ describe("session tokens", () => {
     expect(
       await verifySessionToken(token, config, { now: new Date("2026-02-15T00:00:00Z") }),
     ).toBe(false);
+  });
+
+  it("a password change revokes existing sessions", async () => {
+    const token = await createSessionToken(config);
+    expect(await verifySessionToken(token, { ...config, pass: "rotated-password" })).toBe(false);
   });
 });

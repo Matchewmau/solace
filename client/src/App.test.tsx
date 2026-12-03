@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import App from "./App";
+import App, { createQueryClient } from "./App";
+import { shouldRetryQuery } from "./lib/http";
 import { brand } from "./brand";
 import { AuthProvider } from "./components/AuthProvider";
 import { routes } from "./routes";
@@ -82,5 +83,12 @@ describe("Solace shell", () => {
     ).toBeDefined();
     expect(screen.getByRole("navigation", { name: "Pages" })).toBeDefined();
     expect(screen.getByRole("button", { name: "Log out" })).toBeDefined();
+  });
+});
+
+describe("app query client", () => {
+  it("uses the shared retry policy (no retry on 4xx, at most 2 otherwise)", () => {
+    const client = createQueryClient();
+    expect(client.getDefaultOptions().queries?.retry).toBe(shouldRetryQuery);
   });
 });

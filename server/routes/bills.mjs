@@ -1,5 +1,7 @@
-import { addFrequency, isValidDateString, nowStamp } from "../dates.mjs";
+import { isValidDateString, nextDueDate, nowStamp } from "../dates.mjs";
 import {
+  TEXT_MAX,
+  cleanText,
   isInt,
   paidFilter,
   parseId,
@@ -25,8 +27,8 @@ export function registerBillsRoutes(app, { db }) {
     alert_days,
     paid,
   }) {
-    if (typeof name !== "string" || name.trim() === "") {
-      return "name is required";
+    if (cleanText(name, TEXT_MAX.name) === null) {
+      return `name is required (at most ${TEXT_MAX.name} characters)`;
     }
     if (!validateMoney(amount_cents)) {
       return "amount_cents must be a non-negative integer";
@@ -52,6 +54,50 @@ export function registerBillsRoutes(app, { db }) {
       return "paid must be 0 or 1";
     }
     return null;
+  }
+
+  // The next occurrence of a recurring bill. Monthly series keep their
+  // anchor day of month (due_day) so Jan 31 -> Feb 28 -> Mar 31; weekly
+  // series step 7 days. Returns null once the inclusive end date is passed.
+  function nextOccurrence(bill) {
+    const nextDue = nextDueDate(bill.due_date, bill.frequency, bill.due_day);
+    if (bill.end_date !== null && nextDue > bill.end_date) return null;
+    return {
+      name: bill.name,
+      amount_cents: bill.amount_cents,
+      due_date: nextDue,
+      due_day: bill.frequency === "weekly" ? Number(nextDue.slice(8, 10)) : bill.due_day,
+      frequency: bill.frequency,
+      end_date: bill.end_date,
+      alert_days: bill.alert_days,
+    };
+  }
+
+  // Paying a cycle finishes it and spawns the next occurrence (once: the
+  // unique index on source_bill_id plus this check under the parent's row
+  // lock guarantee a single child).
+  async function spawnNextCycle(tx, bill) {
+    const next = nextOccurrence(bill);
+    if (!next) return;
+    const child = await tx.get(
+      "SELECT id FROM bills WHERE source_bill_id = ? LIMIT 1",
+      [bill.id],
+    );
+    if (child) return;
+    await tx.run(
+      "INSERT INTO bills (name, amount_cents, due_date, due_day, frequency, end_date, alert_days, paid, paid_at, series_id, source_bill_id) VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)",
+      [
+        next.name,
+        next.amount_cents,
+        next.due_date,
+        next.due_day,
+        next.frequency,
+        next.end_date,
+        next.alert_days,
+        bill.series_id ?? bill.id,
+        bill.id,
+      ],
+    );
   }
 
   app.get("/api/bills", async (req, res) => {
@@ -104,7 +150,7 @@ export function registerBillsRoutes(app, { db }) {
       const info = await tx.run(
         "INSERT INTO bills (name, amount_cents, due_date, due_day, frequency, end_date, alert_days, paid, paid_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id",
         [
-          name.trim(),
+          cleanText(name, TEXT_MAX.name),
           amount_cents,
           due_date,
           dueDay,
@@ -119,6 +165,10 @@ export function registerBillsRoutes(app, { db }) {
         info.lastInsertRowid,
         info.lastInsertRowid,
       ]);
+      // A bill recorded as already paid still starts its series.
+      if (paid === 1) {
+        await spawnNextCycle(tx, await billRow(tx, info.lastInsertRowid));
+      }
       return info.lastInsertRowid;
     });
     res.status(201).json(await billRow(db, insertedId));
@@ -133,92 +183,91 @@ export function registerBillsRoutes(app, { db }) {
 
   app.patch("/api/bills/:id", async (req, res) => {
     const id = parseId(req.params.id);
-    const current = id ? await billRow(db, id) : undefined;
-    if (!current) return sendError(res, 404, "bill not found");
-    const {
-      name = current.name,
-      amount_cents = current.amount_cents,
-      due_date = current.due_date,
-      frequency = current.frequency,
-      end_date = current.end_date,
-      alert_days = current.alert_days,
-      paid = current.paid,
-    } = req.body ?? {};
-    const error = validateBillFields({
-      name,
-      amount_cents,
-      due_date,
-      frequency,
-      end_date,
-      alert_days,
-      paid,
-    });
-    if (error) return sendError(res, 400, error);
-    const dueDay = Number(due_date.slice(8, 10));
-    const paidAt =
-      paid === 1 ? (current.paid === 1 ? current.paid_at : nowStamp()) : null;
-    const applyUpdate = (runner, nextPaid) =>
-      runner.run(
+    if (!id) return sendError(res, 404, "bill not found");
+    const body = req.body ?? {};
+    const outcome = await db.tx(async (tx) => {
+      // Lock this occurrence so concurrent pay/unpay taps serialize.
+      const current = await tx.get(`SELECT ${BILL_COLS} FROM bills WHERE id = ? FOR UPDATE`, [id]);
+      if (!current) return { status: 404, error: "bill not found" };
+      const {
+        name = current.name,
+        amount_cents = current.amount_cents,
+        due_date = current.due_date,
+        frequency = current.frequency,
+        end_date = current.end_date,
+        alert_days = current.alert_days,
+        paid = current.paid,
+      } = body;
+      const error = validateBillFields({
+        name,
+        amount_cents,
+        due_date,
+        frequency,
+        end_date,
+        alert_days,
+        paid,
+      });
+      if (error) return { status: 400, error };
+      // An explicit due_date re-anchors the series on its day of month.
+      const dueDay =
+        body.due_date !== undefined ? Number(due_date.slice(8, 10)) : current.due_day;
+      const paidAt =
+        paid === 1 ? (current.paid === 1 ? current.paid_at : nowStamp()) : null;
+
+      if (current.paid === 1 && paid === 0) {
+        // Unpay removes the auto-spawned next cycle, but only if it is still
+        // exactly what the spawn produced and unpaid; otherwise refuse
+        // rather than silently delete the user's edits or a paid bill.
+        const child = await tx.get(
+          `SELECT ${BILL_COLS} FROM bills WHERE source_bill_id = ? ORDER BY id LIMIT 1 FOR UPDATE`,
+          [id],
+        );
+        if (child) {
+          if (child.paid === 1) {
+            return { status: 400, error: "cannot unpay after the next cycle is paid" };
+          }
+          const expected = nextOccurrence(current);
+          const untouched =
+            expected !== null &&
+            child.name === expected.name &&
+            child.amount_cents === expected.amount_cents &&
+            child.due_date === expected.due_date &&
+            child.frequency === expected.frequency &&
+            child.end_date === expected.end_date &&
+            child.alert_days === expected.alert_days;
+          if (!untouched) {
+            return {
+              status: 400,
+              // The child no longer matches what this bill would spawn: either it
+              // or this paid bill was edited since. Never delete user edits.
+              error: "this bill or its next cycle was edited after paying; delete the next cycle first, then unpay",
+            };
+          }
+          await tx.run("DELETE FROM bills WHERE id = ?", [child.id]);
+        }
+      }
+
+      await tx.run(
         "UPDATE bills SET name = ?, amount_cents = ?, due_date = ?, due_day = ?, frequency = ?, end_date = ?, alert_days = ?, paid = ?, paid_at = ? WHERE id = ?",
         [
-          name.trim(),
+          cleanText(name, TEXT_MAX.name),
           amount_cents,
           due_date,
           dueDay,
           frequency,
           end_date,
           alert_days,
-          nextPaid,
+          paid,
           paidAt,
           id,
         ],
       );
-
-    if (current.paid === 0 && paid === 1) {
-      // Paying a cycle finishes it and spawns the next occurrence unless the
-      // inclusive end date has passed or a child already exists.
-      await db.tx(async (tx) => {
-        await applyUpdate(tx, 1);
-        const nextDue = addFrequency(due_date, frequency);
-        const child = await tx.get(
-          "SELECT id FROM bills WHERE source_bill_id = ? LIMIT 1",
-          [id],
-        );
-        if (!child && (end_date === null || nextDue <= end_date)) {
-          await tx.run(
-            "INSERT INTO bills (name, amount_cents, due_date, due_day, frequency, end_date, alert_days, paid, paid_at, series_id, source_bill_id) VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)",
-            [
-              name.trim(),
-              amount_cents,
-              nextDue,
-              Number(nextDue.slice(8, 10)),
-              frequency,
-              end_date,
-              alert_days,
-              current.series_id ?? current.id,
-              id,
-            ],
-          );
-        }
-      });
-    } else if (current.paid === 1 && paid === 0) {
-      const child = await db.get(
-        "SELECT id, paid FROM bills WHERE source_bill_id = ? ORDER BY id LIMIT 1",
-        [id],
-      );
-      if (child && child.paid === 1) {
-        return sendError(res, 400, "cannot unpay after the next cycle is paid");
+      if (current.paid === 0 && paid === 1) {
+        await spawnNextCycle(tx, await billRow(tx, id));
       }
-      await db.tx(async (tx) => {
-        if (child) {
-          await tx.run("DELETE FROM bills WHERE id = ?", [child.id]);
-        }
-        await applyUpdate(tx, 0);
-      });
-    } else {
-      // No paid transition: schedule edits only; paid_at is kept as-is.
-      await applyUpdate(db, paid);
-    }
+      return { status: 200 };
+    });
+    if (outcome.error) return sendError(res, outcome.status, outcome.error);
     res.json(await billRow(db, id));
   });
 

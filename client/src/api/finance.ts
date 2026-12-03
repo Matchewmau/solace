@@ -5,6 +5,7 @@
  * route guard lands on /login.
  */
 import { authFetch } from "../lib/auth";
+import { ApiError } from "../lib/http";
 
 export interface Bill {
   id: number;
@@ -116,10 +117,9 @@ export interface LoanPayment {
   paid_at: string;
 }
 
-/** Today's UTC date (YYYY-MM-DD), matching the server's overdue ruling. */
-export function utcToday(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+/** Today's Manila business date, matching the server's overdue ruling. */
+export { manilaToday } from "../lib/dates";
+import { manilaToday } from "../lib/dates";
 
 /**
  * OVERDUE badge rule, mirrors GET /api/payables?overdue=1:
@@ -127,7 +127,7 @@ export function utcToday(): string {
  */
 export function isOverdue(
   payable: Pick<Payable, "due_date" | "paid">,
-  today: string = utcToday(),
+  today: string = manilaToday(),
 ): boolean {
   return payable.paid === 0 && payable.due_date < today;
 }
@@ -148,7 +148,7 @@ async function errorMessage(res: Response, url: string): Promise<string> {
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await authFetch(url, init);
   if (!res.ok) {
-    throw new Error(await errorMessage(res, url));
+    throw new ApiError(await errorMessage(res, url), res.status);
   }
   return (await res.json()) as T;
 }
@@ -156,7 +156,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 async function deleteJson(url: string): Promise<void> {
   const res = await authFetch(url, { method: "DELETE" });
   if (!res.ok) {
-    throw new Error(await errorMessage(res, url));
+    throw new ApiError(await errorMessage(res, url), res.status);
   }
 }
 

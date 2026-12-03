@@ -1,10 +1,11 @@
+import { LOAN_AMOUNT_DUE_SQL } from "../loan-math.mjs";
 import {
   addDays,
   datesBetween,
   isValidDateString,
   lastDayOfMonth,
   startOfWeek,
-  utcToday,
+  manilaToday,
 } from "../dates.mjs";
 import { sendError } from "../http.mjs";
 
@@ -24,20 +25,20 @@ export function registerDashboardRoutes(app, { db }) {
   // resolved ?date= value. "month" is the full calendar month YYYY-MM
   // (28/29/30/31 days), not a rolling 31-day window. Sales match on the
   // created_at TEXT prefix; expenses match on the date TEXT prefix.
-  // DUES RULING: "today" is the resolved ?date= value (defaults to UTC
-  // today). upcoming_dues holds ALL unpaid bills plus unpaid payables and
+  // DUES RULING: "today" is the resolved ?date= value (defaults to the Manila
+  // business day). upcoming_dues holds ALL unpaid bills plus unpaid payables and
   // outstanding loans (balance_cents > 0) with due_date <= date+7 days
   // (overdues have no lower bound). Bills show the zero-padded day-of-month
   // from due_date ("05"); payables and loans show the full due_date.
-  // days_until is the UTC calendar difference from the resolved date (0 =
+  // days_until is the calendar-day difference from the resolved date (0 =
   // today, negative = overdue); overdue is true exactly when due_date <
   // date, for every kind. Sorted by due_date, then label.
   app.get("/api/dashboard", async (req, res) => {
-    const todayUTC = utcToday();
-    const date = req.query.date === undefined ? todayUTC : String(req.query.date);
+    const today = manilaToday();
+    const date = req.query.date === undefined ? today : String(req.query.date);
     const month =
       req.query.month === undefined
-        ? todayUTC.slice(0, 7)
+        ? today.slice(0, 7)
         : String(req.query.month);
     if (!isValidDateString(date)) {
       return sendError(res, 400, "date must be YYYY-MM-DD");
@@ -45,6 +46,14 @@ export function registerDashboardRoutes(app, { db }) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
       return sendError(res, 400, "month must be YYYY-MM");
     }
+
+    // RANGE RULING: every period filter is a half-open text range
+    // [start, end) on the YYYY-MM-DD prefix. It works for both date columns
+    // and "YYYY-MM-DD HH:MM:SS" stamps (a stamp sorts after its own date and
+    // before the next one) and, unlike LIKE/substr, can use a btree index.
+    const dayRange = (day) => [day, addDays(day, 1)];
+    const monthRange = (m) => [`${m}-01`, addDays(lastDayOfMonth(m), 1)];
+    const between = (start, endInclusive) => [start, addDays(endInclusive, 1)];
 
     async function income(where, params) {
       const row = await db.get(
@@ -64,45 +73,42 @@ export function registerDashboardRoutes(app, { db }) {
     }
 
     async function incomeBetween(start, end) {
-      return await income("substr(created_at, 1, 10) BETWEEN ? AND ?", [
-        start,
-        end,
-      ]);
+      return await income("created_at >= ? AND created_at < ?", between(start, end));
     }
 
-    async function expenses(prefix) {
+    async function expenses(m) {
       const row = await db.get(
-        "SELECT COALESCE(SUM(amount_cents), 0)::int AS v FROM expenses WHERE date LIKE ?",
-        [`${prefix}%`],
+        "SELECT COALESCE(SUM(amount_cents), 0)::int AS v FROM expenses WHERE date >= ? AND date < ?",
+        monthRange(m),
       );
       return row.v;
     }
 
     // Paid rows only: bills/payables are money out on their paid_at date,
     // NOT on the (due-based) dates above. Legacy paid=1/NULL paid_at rows
-    // never match a LIKE prefix, so they stay out of every bucket.
-    async function paidOut(table, prefix) {
+    // never match a range, so they stay out of every bucket.
+    async function paidOut(table, m) {
       const row = await db.get(
-        `SELECT COALESCE(SUM(amount_cents), 0)::int AS v FROM ${table} WHERE paid = 1 AND paid_at LIKE ?`,
-        [`${prefix}%`],
+        `SELECT COALESCE(SUM(amount_cents), 0)::int AS v FROM ${table} WHERE paid = 1 AND paid_at >= ? AND paid_at < ?`,
+        monthRange(m),
       );
       return row.v;
     }
 
-    async function loanPayments(prefix) {
+    async function loanPayments(m) {
       const row = await db.get(
-        "SELECT COALESCE(SUM(amount_cents), 0)::int AS v FROM loan_payments WHERE paid_at LIKE ?",
-        [`${prefix}%`],
+        "SELECT COALESCE(SUM(amount_cents), 0)::int AS v FROM loan_payments WHERE paid_at >= ? AND paid_at < ?",
+        monthRange(m),
       );
       return row.v;
     }
 
     // Salaries are server-stamped paid_at rows (no user date field), so the
     // same paid_at prefix rule applies.
-    async function salaries(prefix) {
+    async function salaries(m) {
       const row = await db.get(
-        "SELECT COALESCE(SUM(amount_cents), 0)::int AS v FROM salaries WHERE paid_at LIKE ?",
-        [`${prefix}%`],
+        "SELECT COALESCE(SUM(amount_cents), 0)::int AS v FROM salaries WHERE paid_at >= ? AND paid_at < ?",
+        monthRange(m),
       );
       return row.v;
     }
@@ -111,9 +117,9 @@ export function registerDashboardRoutes(app, { db }) {
     const weekEnd = addDays(weekStart, 6);
     const monthEnd = lastDayOfMonth(month);
 
-    const incomeDay = await income("created_at LIKE ?", [`${date}%`]);
+    const incomeDay = await income("created_at >= ? AND created_at < ?", dayRange(date));
     const incomeWeek = await incomeBetween(weekStart, weekEnd);
-    const incomeMonth = await income("created_at LIKE ?", [`${month}%`]);
+    const incomeMonth = await income("created_at >= ? AND created_at < ?", monthRange(month));
     const expensesMonth = await expenses(month);
 
     const moneyOutMonthByKind = {
@@ -153,14 +159,14 @@ export function registerDashboardRoutes(app, { db }) {
     ).v;
     const expensesMonthCount = (
       await db.get(
-        "SELECT COUNT(*)::int AS v FROM expenses WHERE date LIKE ?",
-        [`${month}%`],
+        "SELECT COUNT(*)::int AS v FROM expenses WHERE date >= ? AND date < ?",
+        monthRange(month),
       )
     ).v;
     const salariesMonthCount = (
       await db.get(
-        "SELECT COUNT(*)::int AS v FROM salaries WHERE paid_at LIKE ?",
-        [`${month}%`],
+        "SELECT COUNT(*)::int AS v FROM salaries WHERE paid_at >= ? AND paid_at < ?",
+        monthRange(month),
       )
     ).v;
 
@@ -196,13 +202,15 @@ export function registerDashboardRoutes(app, { db }) {
       })),
       ...(
         await db.all(
-          "SELECT lender, installment_cents, due_date FROM loans WHERE balance_cents > 0 AND due_date <= ?",
+          `SELECT lender, ${LOAN_AMOUNT_DUE_SQL} AS amount_due_cents, due_date FROM loans WHERE balance_cents > 0 AND due_date <= ?`,
           [cutoff],
         )
       ).map((loan) => ({
         kind: "loan",
         label: loan.lender,
-        amount_cents: loan.installment_cents,
+        // What is still owed this cycle: never more than the balance, and
+        // net of partial payments already made toward the installment.
+        amount_cents: loan.amount_due_cents,
         due: loan.due_date,
         overdue: loan.due_date < date,
         days_until: daysUntil(loan.due_date),
@@ -248,15 +256,16 @@ export function registerDashboardRoutes(app, { db }) {
     }
 
     const bestSellersWeek = await bestSellers(
-      "substr(s.created_at, 1, 10) BETWEEN ? AND ?",
-      [weekStart, weekEnd],
+      "s.created_at >= ? AND s.created_at < ?",
+      between(weekStart, weekEnd),
     );
-    const bestSellersMonth = await bestSellers("s.created_at LIKE ?", [
-      `${month}%`,
-    ]);
+    const bestSellersMonth = await bestSellers(
+      "s.created_at >= ? AND s.created_at < ?",
+      monthRange(month),
+    );
 
     // Zero-filled day buckets for an explicit calendar range. One GROUP BY
-    // query; substr keeps the created_at TEXT-prefix day rule, and voided = 0
+    // query over the [start, end] range; voided = 0
     // keeps voided sales out of every bucket.
     async function salesByDay(start, end) {
       const totals = new Map(
@@ -265,9 +274,9 @@ export function registerDashboardRoutes(app, { db }) {
             `SELECT substr(created_at, 1, 10) AS day,
                COALESCE(SUM(total_cents), 0)::int AS total_cents
              FROM sales
-             WHERE voided = 0 AND substr(created_at, 1, 10) BETWEEN ? AND ?
+             WHERE voided = 0 AND created_at >= ? AND created_at < ?
              GROUP BY day`,
-            [start, end],
+            between(start, end),
           )
         ).map((row) => [row.day, row.total_cents]),
       );

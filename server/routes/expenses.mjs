@@ -1,5 +1,5 @@
 import { isValidDateString } from "../dates.mjs";
-import { parseId, sendError, validateMoney } from "../http.mjs";
+import { cleanText, parseId, sendError, TEXT_MAX, validateMoney } from "../http.mjs";
 
 export function registerExpensesRoutes(app, { db }) {
   // --- expenses ---
@@ -15,13 +15,13 @@ export function registerExpensesRoutes(app, { db }) {
     if (!isValidDateString(date)) {
       return "date must be YYYY-MM-DD";
     }
-    if (typeof category !== "string" || category.trim() === "") {
+    if (cleanText(category, TEXT_MAX.category) === null) {
       return "category is required";
     }
     if (!validateMoney(amount_cents)) {
       return "amount_cents must be a non-negative integer";
     }
-    if (typeof note !== "string") {
+    if (typeof note !== "string" || note.length > TEXT_MAX.note) {
       return "note must be a string";
     }
     return null;

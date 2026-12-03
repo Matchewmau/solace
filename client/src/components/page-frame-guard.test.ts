@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
  */
 
 const sources = import.meta.glob(
-  ["../routes.tsx", "../pages/*.tsx"],
+  ["../routes.tsx", "../pages/*.tsx", "./RouteFallback.tsx"],
   { query: "?raw", import: "default", eager: true },
 ) as Record<string, string>;
 
@@ -51,10 +51,15 @@ describe("page-frame guard", () => {
   });
 
   it("the lazy-route fallback renders through the shared PageFrame", () => {
-    const source = sources["../routes.tsx"];
+    // The shell lives in RouteFallback.tsx (shared with the session gate
+    // and LoginPage); routes.tsx renders it for every lazy boundary.
+    const source = sources["./RouteFallback.tsx"];
     expect(source).toBeDefined();
     expect(source).toContain("<PageFrame");
     expect(source).not.toMatch(FRAME_WIDTH);
+    const routes = sources["../routes.tsx"];
+    expect(routes).toContain("<RouteFallback");
+    expect(routes).not.toMatch(FRAME_WIDTH);
   });
 
   it("no page shows the retired LAN eyebrow", () => {

@@ -25,4 +25,13 @@ describe("sslFor", () => {
     expect(sslFor("postgresql://user:pass@localhost:5432/solace")).toBe(false);
     expect(sslFor("postgresql://user:pass@127.0.0.1:5432/solace")).toBe(false);
   });
+
+  it("refuses ssl overrides in the connection string", () => {
+    expect(() =>
+      sslFor("postgresql://u:p@aws-0.pooler.supabase.com:6543/postgres?sslmode=no-verify"),
+    ).toThrow(/sslmode/);
+    expect(() =>
+      sslFor("postgresql://u:p@db.example.com/solace?sslrootcert=/tmp/x.pem"),
+    ).toThrow(/sslrootcert/);
+  });
 });

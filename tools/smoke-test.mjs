@@ -75,7 +75,8 @@ if (write) {
   );
   if (saleBody) {
     const summary = await call(
-      `/api/sales/summary?date=${new Date().toISOString().slice(0, 10)}`,
+      // The business day is Asia/Manila (UTC+8, no DST).
+      `/api/sales/summary?date=${new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)}`,
     );
     check("today summary", summary.status === 200 && (await summary.json()).sale_count >= 1);
     const fetched = await call(`/api/sales/${saleBody.id}`);

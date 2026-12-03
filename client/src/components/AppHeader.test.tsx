@@ -1,3 +1,4 @@
+import { manilaToday } from "../lib/dates";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
@@ -22,7 +23,7 @@ beforeEach(() => {
           ok: true,
           status: 200,
           json: async () => ({
-            date: new Date().toISOString().slice(0, 10),
+            date: manilaToday(),
             alerts: [],
           }),
         } as Response;

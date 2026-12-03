@@ -1,3 +1,4 @@
+import { manilaToday } from "../dates.mjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestContext } from "../test-harness.mjs";
 
@@ -597,7 +598,7 @@ describe("dashboard reconciliation (Task 13)", () => {
   it("a bill marked paid via PATCH joins money-out in its paid month; unpaid bills do not", async () => {
     // Derive the month from the real clock so the delta assertion holds
     // regardless of when the suite runs.
-    const currentMonth = new Date().toISOString().slice(0, 7);
+    const currentMonth = manilaToday().slice(0, 7);
     const before = (
       await ctx.api.get(`/api/dashboard?month=${currentMonth}`).expect(200)
     ).body;
@@ -679,8 +680,8 @@ describe("dashboard reconciliation (Task 13)", () => {
     ]);
   });
 
-  it("defaults date+month to today UTC; 400 on malformed date or month", async () => {
-    const today = new Date().toISOString().slice(0, 10);
+  it("defaults date+month to the Manila business day; 400 on malformed date or month", async () => {
+    const today = manilaToday();
     const def = await ctx.api.get("/api/dashboard").expect(200);
     expect(def.body.date).toBe(today);
     expect(def.body.month).toBe(today.slice(0, 7));

@@ -5,6 +5,7 @@
  * lands on /login.
  */
 import { authFetch } from "../lib/auth";
+import { ApiError } from "../lib/http";
 
 export interface Category {
   id: number;
@@ -40,7 +41,7 @@ export interface ItemTotals {
 async function getJson<T>(url: string): Promise<T> {
   const res = await authFetch(url);
   if (!res.ok) {
-    throw new Error(`Request failed: ${res.status} ${url}`);
+    throw new ApiError(`Request failed: ${res.status} ${url}`, res.status);
   }
   return (await res.json()) as T;
 }
@@ -64,7 +65,7 @@ async function sendJson<T>(url: string, method: string, body: unknown): Promise<
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    throw new Error(await readApiError(res, url));
+    throw new ApiError(await readApiError(res, url), res.status);
   }
   return (await res.json()) as T;
 }

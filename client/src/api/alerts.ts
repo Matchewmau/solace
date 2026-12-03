@@ -4,6 +4,8 @@
  * and clears the session on a 401 so the route guard lands on /login.
  */
 import { authFetch } from "../lib/auth";
+import { ApiError } from "../lib/http";
+import { manilaToday } from "../lib/dates";
 
 export type DueAlertKind = "bill" | "loan" | "payable";
 
@@ -24,10 +26,6 @@ export interface DueAlertsResponse {
   alerts: DueAlert[];
 }
 
-/** Today's UTC date (YYYY-MM-DD), matching the server's alert window. */
-function utcToday(): string {
-  return new Date().toISOString().slice(0, 10);
-}
 
 const KINDS: readonly DueAlertKind[] = ["bill", "loan", "payable"];
 
@@ -61,7 +59,7 @@ async function requestJson(url: string): Promise<unknown> {
     } catch {
       // Keep the default status message when the body is not JSON.
     }
-    throw new Error(message);
+    throw new ApiError(message, res.status);
   }
   return (await res.json()) as unknown;
 }
@@ -75,11 +73,11 @@ export async function fetchDueAlerts(): Promise<DueAlertsResponse> {
     payload === null ||
     !Array.isArray((payload as { alerts?: unknown }).alerts)
   ) {
-    return { date: utcToday(), alerts: [] };
+    return { date: manilaToday(), alerts: [] };
   }
   const response = payload as { date?: unknown; alerts: unknown[] };
   return {
-    date: typeof response.date === "string" ? response.date : utcToday(),
+    date: typeof response.date === "string" ? response.date : manilaToday(),
     alerts: response.alerts.filter(isDueAlert),
   };
 }

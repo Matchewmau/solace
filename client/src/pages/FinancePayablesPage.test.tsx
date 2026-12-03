@@ -9,7 +9,7 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import FinancePayablesPage from "./FinancePayablesPage";
-import { utcToday } from "../api/finance";
+import { manilaToday } from "../api/finance";
 import { setSessionState } from "../lib/auth";
 import type { Payable } from "../api/finance";
 
@@ -21,7 +21,7 @@ afterEach(() => {
 
 /** UTC date `days` away from today, matching the server's overdue ruling. */
 function shiftedDay(days: number): string {
-  const date = new Date(`${utcToday()}T00:00:00Z`);
+  const date = new Date(`${manilaToday()}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
 }

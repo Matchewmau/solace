@@ -1,8 +1,9 @@
+import { manilaToday } from "../lib/dates";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import PosPage from "./PosPage";
+import PosPage, { CHECKOUT_UNCERTAIN_MESSAGE } from "./PosPage";
 import { AuthedLayout } from "../components/AppHeader";
 import { AuthProvider } from "../components/AuthProvider";
 import { useOrders } from "../store/orders";
@@ -67,7 +68,7 @@ function menuFetch(
     if (u === "/api/categories") return ok(categories);
     if (u === "/api/menu_items?active=1") return ok(items);
     if (u === "/api/due-alerts")
-      return ok({ date: new Date().toISOString().slice(0, 10), alerts: [] });
+      return ok({ date: manilaToday(), alerts: [] });
     if (u.startsWith("/api/sales/summary")) return ok(emptySummary);
     if (u.startsWith("/api/sales?")) return ok([]);
     if (onSale && (u === "/api/sales" || u.startsWith("/api/sales/"))) {
@@ -99,7 +100,7 @@ function renderPos() {
 function resetOrders() {
   useOrders.setState({
     orders: [
-      { key: "order-1", label: "Order #1", lines: [], payment: "cash", status: "open", sale: null, dailySeq: null, tempNo: 1 },
+      { key: "order-1", label: "Order #1", lines: [], payment: "cash", status: "open", sale: null, dailySeq: null, tempNo: 1, clientKey: "ck-1" },
     ],
     activeKey: "order-1",
     // Cue is raised by the store's stale-day guard, never by the test seed.
@@ -169,7 +170,7 @@ describe("POS checkout flow", () => {
     });
   });
 
-  it("posts {payment, items, paid} with no ref field and shows the server-computed total", async () => {
+  it("posts {payment, items, paid, client_key} with no ref field and shows the server-computed total", async () => {
     let payload: unknown;
     globalThis.fetch = vi.fn(
       menuFetch(async (u, init) => {
@@ -188,6 +189,7 @@ describe("POS checkout flow", () => {
     fireEvent.click(screen.getByRole("button", { name: /Cortado/ }));
     fireEvent.click(screen.getByRole("button", { name: /Latte/ }));
     fireEvent.click(screen.getByRole("button", { name: "GCash" }));
+    const clientKey = useOrders.getState().orders[0].clientKey;
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
 
     await waitFor(() => {
@@ -197,8 +199,10 @@ describe("POS checkout flow", () => {
     expect(screen.getByText("₱220")).toBeDefined();
     expect(screen.getByText("GCash")).toBeDefined();
 
-    // Exact payload shape: method + lines + paid flag, never a ref field.
+    // Exact payload shape: method + lines + paid flag + the order's
+    // idempotency key, never a ref field.
     expect(Object.keys(payload as Record<string, unknown>).sort()).toEqual([
+      "client_key",
       "items",
       "paid",
       "payment",
@@ -210,7 +214,11 @@ describe("POS checkout flow", () => {
         { menu_item_id: 2, qty: 1, variant: null },
       ],
       paid: 0,
+      client_key: clientKey,
     });
+    expect(clientKey).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    // The key is spent: the bound tab carries a fresh one.
+    expect(useOrders.getState().orders[0].clientKey).not.toBe(clientKey);
     expect(payload).not.toHaveProperty("ref");
 
     // Done opens a fresh empty tab behind the receipt so the next order is
@@ -555,6 +563,7 @@ describe("POS per-order checkout", () => {
       payment: "cash",
       items: [{ menu_item_id: 2, qty: 1, variant: null }],
       paid: 0,
+      client_key: expect.any(String),
     });
     expect(screen.getByText("Order #2 · Sale #9")).toBeDefined();
     expect(screen.getByText("₱155")).toBeDefined();
@@ -624,7 +633,7 @@ describe("POS per-order checkout", () => {
 });
 
 describe("POS paid flow with history", () => {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = manilaToday();
 
   function unpaidSale(
     id: number,
@@ -924,6 +933,7 @@ describe("POS paid flow with history", () => {
           },
           dailySeq: 9,
           tempNo: 9,
+          clientKey: "ck-9",
         },
       ],
       activeKey: "order-9",
@@ -990,6 +1000,7 @@ describe("POS paid flow with history", () => {
         },
         dailySeq: 9,
         tempNo: 9,
+        clientKey: "ck-9",
       };
     }
 
@@ -1020,7 +1031,7 @@ describe("POS paid flow with history", () => {
 });
 
 describe("POS cash change calculator flow", () => {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = manilaToday();
 
   /** A finalized holding tab seeded directly, bypassing the POST. */
   function doneOrder(sale: {
@@ -1051,6 +1062,7 @@ describe("POS cash change calculator flow", () => {
       },
       dailySeq: 9,
       tempNo: 9,
+      clientKey: "ck-9",
     };
   }
 
@@ -1453,6 +1465,7 @@ describe("POS variant prompt", () => {
         { menu_item_id: 4, qty: 1, variant: "Steamed" },
       ],
       paid: 0,
+      client_key: expect.any(String),
     });
     // Receipt slip shows each line as Name (Choice).
     expect(screen.getByText("Siomai (Fried) × 1")).toBeDefined();
@@ -1562,6 +1575,7 @@ describe("POS order rail status, labels, and day cue", () => {
           },
           dailySeq: 9,
           tempNo: 9,
+          clientKey: "ck-9",
         },
       ],
       activeKey: "order-9",
@@ -1800,7 +1814,7 @@ describe("POS phone register layout", () => {
 
   it("keeps the pay sheet usable above the phone cart overlay", async () => {
     stubMedia(false);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = manilaToday();
     useOrders.setState({
       orders: [
         {
@@ -1821,6 +1835,7 @@ describe("POS phone register layout", () => {
           },
           dailySeq: 9,
           tempNo: 9,
+          clientKey: "ck-9",
         },
       ],
       activeKey: "order-9",
@@ -1847,7 +1862,7 @@ describe("POS phone register layout", () => {
 
   it("closes only the topmost layer on Escape over the pay sheet", async () => {
     stubMedia(false);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = manilaToday();
     useOrders.setState({
       orders: [
         {
@@ -1868,6 +1883,7 @@ describe("POS phone register layout", () => {
           },
           dailySeq: 9,
           tempNo: 9,
+          clientKey: "ck-9",
         },
       ],
       activeKey: "order-9",
@@ -1894,5 +1910,188 @@ describe("POS phone register layout", () => {
     // A second Escape then closes the cart overlay.
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Your order" })).toBeNull();
+  });
+});
+
+describe("POS checkout over a flaky connection", () => {
+  it("a dropped Done shows the safe-retry message and Retry reuses the order's key", async () => {
+    const keys: string[] = [];
+    let attempts = 0;
+    globalThis.fetch = vi.fn(
+      menuFetch(async (u, init) => {
+        if (u === "/api/sales") {
+          attempts += 1;
+          const body = JSON.parse(String(init?.body)) as {
+            payment: string;
+            items: { menu_item_id: number; qty: number }[];
+            client_key: string;
+          };
+          keys.push(body.client_key);
+          // The first attempt lands server-side but its answer is lost.
+          if (attempts === 1) throw new TypeError("Failed to fetch");
+          // The keyed retry gets the ORIGINAL sale back (HTTP 200).
+          return ok(sale(31, 7000, body.payment, body.items), 200);
+        }
+        throw new Error(`unexpected fetch ${u}`);
+      }),
+    ) as typeof fetch;
+
+    renderPos();
+    await screen.findByText("Cortado");
+    fireEvent.click(screen.getByRole("button", { name: /Cortado/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      CHECKOUT_UNCERTAIN_MESSAGE,
+    );
+    expect(CHECKOUT_UNCERTAIN_MESSAGE).toBe(
+      "Couldn't reach the server. The sale may already be saved — tapping Retry is safe.",
+    );
+    expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByText("Sale complete");
+    expect(screen.getByText("Order #1 · Sale #31")).toBeDefined();
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it("a timed-out or gateway-failed Done says the sale may already be saved", async () => {
+    globalThis.fetch = vi.fn(
+      menuFetch(async (u) => {
+        if (u === "/api/sales") {
+          return {
+            ok: false,
+            status: 504,
+            json: async () => {
+              throw new SyntaxError("html error page");
+            },
+          } as unknown as Response;
+        }
+        throw new Error(`unexpected fetch ${u}`);
+      }),
+    ) as typeof fetch;
+
+    renderPos();
+    await screen.findByText("Cortado");
+    fireEvent.click(screen.getByRole("button", { name: /Cortado/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Server error (504). The sale may already be saved — tapping Retry is safe.",
+    );
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
+  });
+
+  it("a 4xx refusal still shows the server's own message", async () => {
+    globalThis.fetch = vi.fn(
+      menuFetch(async (u) => {
+        if (u === "/api/sales") return ok({ error: "menu item inactive" }, 400);
+        throw new Error(`unexpected fetch ${u}`);
+      }),
+    ) as typeof fetch;
+
+    renderPos();
+    await screen.findByText("Cortado");
+    fireEvent.click(screen.getByRole("button", { name: /Cortado/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "menu item inactive",
+    );
+  });
+
+  it("a replayed sale that predates a cart edit is brought in line with PUT items", async () => {
+    const puts: unknown[] = [];
+    let attempts = 0;
+    globalThis.fetch = vi.fn(
+      menuFetch(async (u, init) => {
+        if (u === "/api/sales") {
+          attempts += 1;
+          if (attempts === 1) throw new TypeError("Load failed");
+          // Replay: the original sale holds only the first Cortado.
+          return ok(sale(32, 7000, "cash", [{ menu_item_id: 1, qty: 1 }]), 200);
+        }
+        if (u === "/api/sales/32/items" && init?.method === "PUT") {
+          const body = JSON.parse(String(init.body)) as {
+            items: { menu_item_id: number; qty: number }[];
+            payment: string;
+          };
+          puts.push(body);
+          return ok(sale(32, 15000, body.payment, body.items));
+        }
+        throw new Error(`unexpected fetch ${u} ${init?.method}`);
+      }),
+    ) as typeof fetch;
+
+    renderPos();
+    await screen.findByText("Cortado");
+    fireEvent.click(screen.getByRole("button", { name: /Cortado/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await screen.findByRole("alert");
+
+    // The cashier adds a Latte before retrying.
+    fireEvent.click(screen.getByRole("button", { name: /Latte/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await screen.findByText("Sale complete");
+    expect(puts).toEqual([
+      {
+        items: [
+          { menu_item_id: 1, qty: 1, variant: null },
+          { menu_item_id: 2, qty: 1, variant: null },
+        ],
+        payment: "cash",
+      },
+    ]);
+    expect(screen.getByText("Order #1 · Sale #32")).toBeDefined();
+    expect(screen.getByText("₱150")).toBeDefined();
+  });
+
+  it("a held tab carried over from another day says which day it is from", async () => {
+    useOrders.setState({
+      orders: [
+        {
+          key: "order-7",
+          label: "Order #7",
+          lines: [{ menu_item_id: 1, variant: null, qty: 1 }],
+          payment: "cash",
+          status: "done",
+          sale: {
+            ...sale(70, 7000, "cash", [{ menu_item_id: 1, qty: 1 }], 7),
+            payment: "cash",
+            created_at: "2026-10-17 21:40:00",
+          },
+          dailySeq: 7,
+          tempNo: 7,
+          clientKey: "ck-7",
+          fromDay: "2026-10-17",
+        },
+        {
+          key: "order-8",
+          label: "Order #8",
+          lines: [],
+          payment: "cash",
+          status: "open",
+          sale: null,
+          dailySeq: null,
+          tempNo: 8,
+          clientKey: "ck-8",
+        },
+      ],
+      activeKey: "order-8",
+      rolloverCue: true,
+    });
+    globalThis.fetch = vi.fn(menuFetch()) as typeof fetch;
+
+    renderPos();
+    await screen.findByText("Cortado");
+    expect(
+      screen.getByRole("tab", { name: "Order #7 (1) Unpaid · ₱70 from 2026-10-17" }),
+    ).toBeDefined();
+    expect(screen.getByRole("status").textContent).toContain(
+      "unpaid tabs from earlier days are kept",
+    );
   });
 });

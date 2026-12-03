@@ -1,6 +1,11 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { fetchPastSales, utcToday, type SaleRow } from "../api/sales";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import {
+  fetchPastSales,
+  HISTORY_PAGE_LIMIT,
+  type SaleRow,
+} from "../api/sales";
+import { useBusinessDay } from "../lib/dates";
 import { formatPeso } from "../lib/formatPeso";
 import SaleDetailDialog from "../components/SaleDetailDialog";
 import SalesTable, { sortSaleRows, type SalesSortKey } from "../components/SalesTable";
@@ -32,16 +37,25 @@ function liveCountTotal(rows: SaleRow[]): { count: number; total: number } {
  * No Mark paid, no Mark unpaid, no Void/Unvoid, no line editing — the
  * table is sortable but never alterable.
  *
- * The fetched rows are filtered on the client by an inclusive From/To date
- * range and an All/Cash/GCash payment switch, then sorted newest-first
- * (created_at DESC, id DESC) over the full filtered ledger before paging;
- * changing a filter snaps back to page 1.
+ * Rows load from the server newest-first in pages of HISTORY_PAGE_LIMIT
+ * (`limit` + `before_id`); "Load older sales" appears while the last page
+ * came back full. The loaded rows are filtered on the client by an inclusive
+ * From/To date range and an All/Cash/GCash payment switch, then sorted
+ * newest-first (created_at DESC, id DESC) over the full filtered set before
+ * paging; changing a filter snaps back to page 1.
  */
 export default function HistoryPage() {
-  const today = utcToday();
-  const historyQuery = useQuery({
+  const today = useBusinessDay();
+  const historyQuery = useInfiniteQuery({
     queryKey: ["sales", "history", today],
-    queryFn: () => fetchPastSales(today),
+    queryFn: ({ pageParam }) =>
+      fetchPastSales(today, { limit: HISTORY_PAGE_LIMIT, beforeId: pageParam }),
+    initialPageParam: undefined as number | undefined,
+    // A full page means there may be more: continue below its smallest id.
+    getNextPageParam: (lastPage) =>
+      lastPage.length >= HISTORY_PAGE_LIMIT
+        ? lastPage.reduce((min, row) => Math.min(min, row.id), Infinity)
+        : undefined,
   });
 
   const [from, setFrom] = useState("");
@@ -52,7 +66,41 @@ export default function HistoryPage() {
   const [sortDir, setSortDir] = useState<1 | -1>(-1);
   const [selectedSaleId, setSelectedSaleId] = useState<number | null>(null);
 
-  const rows = historyQuery.data ?? [];
+  // Pages may overlap if a sale was deleted between loads; keep ids unique.
+  const rows = useMemo(() => {
+    const seen = new Set<number>();
+    const out: SaleRow[] = [];
+    for (const page of historyQuery.data?.pages ?? []) {
+      for (const row of page) {
+        if (seen.has(row.id)) continue;
+        seen.add(row.id);
+        out.push(row);
+      }
+    }
+    return out;
+  }, [historyQuery.data]);
+  const loadOlder = historyQuery.hasNextPage ? (
+    <div className="flex flex-col items-start gap-2">
+      <p className="text-sm text-muted">
+        Showing the {rows.length} most recent past sales. Filters and totals
+        cover loaded sales only.
+      </p>
+      <Button
+        variant="outline"
+        onClick={() => {
+          void historyQuery.fetchNextPage();
+        }}
+        disabled={historyQuery.isFetchingNextPage}
+      >
+        {historyQuery.isFetchingNextPage ? "Loading older sales…" : "Load older sales"}
+      </Button>
+      {historyQuery.isFetchNextPageError ? (
+        <p role="alert" className="text-sm">
+          Could not load older sales.
+        </p>
+      ) : null}
+    </div>
+  ) : null;
 
   const filtered = useMemo(
     () =>
@@ -157,7 +205,7 @@ export default function HistoryPage() {
           <p className="text-muted" aria-busy="true">
             Loading past sales…
           </p>
-        ) : historyQuery.isError ? (
+        ) : historyQuery.isError && historyQuery.data === undefined ? (
           <div className="flex flex-col items-start gap-4">
             <p role="alert" className="text-lg">
               Could not load past sales.
@@ -298,6 +346,7 @@ export default function HistoryPage() {
                 </footer>
               </>
             )}
+            {loadOlder}
           </div>
         )}
         <SaleDetailDialog

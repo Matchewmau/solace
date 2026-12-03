@@ -7,7 +7,7 @@ import {
   patchBill,
   patchBillPaid,
   postBill,
-  utcToday,
+  manilaToday,
   type Bill,
   type BillInput,
 } from "../api/finance";
@@ -51,7 +51,7 @@ function BillDialog({
   const [amount, setAmount] = useState(
     bill === null ? "" : String(bill.amount_cents / 100),
   );
-  const [dueDate, setDueDate] = useState(bill?.due_date ?? utcToday());
+  const [dueDate, setDueDate] = useState(bill?.due_date ?? manilaToday());
   const [frequency, setFrequency] = useState<"weekly" | "monthly">(
     bill?.frequency ?? "monthly",
   );

@@ -7,7 +7,7 @@ import {
   patchLoan,
   postLoan,
   postLoanPayment,
-  utcToday,
+  manilaToday,
   type Loan,
   type LoanInput,
 } from "../api/finance";
@@ -62,7 +62,7 @@ function LoanDialog({
   const [installment, setInstallment] = useState(
     loan === null ? "" : String(loan.installment_cents / 100),
   );
-  const [dueDate, setDueDate] = useState(loan?.due_date ?? utcToday());
+  const [dueDate, setDueDate] = useState(loan?.due_date ?? manilaToday());
   const [frequency, setFrequency] = useState<"weekly" | "monthly">(
     loan?.frequency ?? "monthly",
   );

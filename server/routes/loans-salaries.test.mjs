@@ -1,3 +1,4 @@
+import { nowStamp } from "../dates.mjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestContext } from "../test-harness.mjs";
 
@@ -428,7 +429,7 @@ describe("loans and salaries API", () => {
         due_date: "2026-11-05",
         end_date: "2026-12-05",
       });
-      const atEnd = await pay(inclusive.id, 1000);
+      const atEnd = await pay(inclusive.id, 10000);
       expect(atEnd.due_date).toBe("2026-12-05");
 
       const past = await createLoan({
@@ -436,7 +437,7 @@ describe("loans and salaries API", () => {
         due_date: "2026-11-05",
         end_date: "2026-12-04",
       });
-      const stopped = await pay(past.id, 1000);
+      const stopped = await pay(past.id, 10000);
       expect(stopped.due_date).toBe("2026-11-05");
 
       const fetched = await ctx.api.get(`/api/loans/${past.id}`).expect(200);
@@ -537,10 +538,10 @@ describe("loans and salaries API", () => {
     });
 
     function stamp() {
-      return new Date().toISOString().slice(0, 19).replace("T", " ");
+      return nowStamp();
     }
 
-    it("POST creates a salary with a UTC paid_at stamp", async () => {
+    it("POST creates a salary with a Manila paid_at stamp", async () => {
       const before = stamp();
       const res = await ctx.api
         .post("/api/salaries")
@@ -559,7 +560,7 @@ describe("loans and salaries API", () => {
       });
       expect(res.body.id).toEqual(expect.any(Number));
       expect(res.body.paid_at).toMatch(STAMP_RE);
-      // Server-stamped (UTC now), never the client-supplied value.
+      // Server-stamped (Manila now), never the client-supplied value.
       expect(res.body.paid_at).not.toBe("1999-01-01 00:00:00");
       expect(res.body.paid_at >= before && res.body.paid_at <= after).toBe(true);
     });

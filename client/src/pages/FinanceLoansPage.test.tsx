@@ -10,7 +10,7 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import FinanceLoansPage from "./FinanceLoansPage";
 import { setSessionState } from "../lib/auth";
-import { utcToday, type Loan } from "../api/finance";
+import { manilaToday, type Loan } from "../api/finance";
 
 afterEach(() => {
   cleanup();
@@ -256,7 +256,7 @@ describe("FinanceLoansPage", () => {
     ) as HTMLFormElement;
 
     const dueDate = within(form).getByLabelText("Due date") as HTMLInputElement;
-    expect(dueDate.value).toBe(utcToday());
+    expect(dueDate.value).toBe(manilaToday());
 
     fireEvent.change(
       form.querySelector('input[name="lender"]') as HTMLInputElement,

@@ -14,7 +14,17 @@
  * The open rail carries its UTC day in `day`. If the day turns while a tab is
  * open, the first write resets the rail to one fresh temp and raises
  * `rolloverCue` (cleared by `dismissRolloverCue`), so the POS can explain the
- * reset. A `storage` event from another same-device tab replaces the rail
+ * reset. Tabs holding an unpaid, unvoided server sale survive the rollover
+ * (on load and on the guarded write) with `fromDay` set to their original
+ * business day, so a tab left open overnight can still be settled; their
+ * server-owned daily numbers are never touched. Brand-new carts that never
+ * posted still reset.
+ *
+ * Every order carries a stable `clientKey` (idempotency key, sent as
+ * `client_key` on POST /api/sales) so a Retry after a dropped connection can
+ * never create a duplicate sale. It persists with the order and rotates once
+ * a sale binds (completeOrder) or a posted tab is cleared, so a key that
+ * already produced a sale is never reused for a different order. A `storage` event from another same-device tab replaces the rail
  * (orders + active tab); snapshots carry `day` and an identical write is
  * skipped, so tabs reconcile without echoing each other.
  *
@@ -34,7 +44,7 @@
  */
 import { create, type StateCreator } from "zustand";
 import type { MenuItem } from "../api/menu";
-import { utcToday, type PaymentMethod, type Sale } from "../api/sales";
+import { manilaToday, type PaymentMethod, type Sale } from "../api/sales";
 
 export interface OrderLine {
   menu_item_id: number;
@@ -56,6 +66,10 @@ export interface Order {
   dailySeq: number | null;
   /** Local temp number used for the open label only. */
   tempNo: number;
+  /** Idempotency key for POST /api/sales; stable until a sale binds. */
+  clientKey: string;
+  /** Business day (YYYY-MM-DD) of a held sale carried over a day change. */
+  fromDay?: string;
 }
 
 interface OrdersState {
@@ -86,8 +100,28 @@ interface OrdersState {
   dismissRolloverCue: () => void;
 }
 
-/** localStorage key for the persisted {orders, activeKey, utcDate} snapshot. */
+/** localStorage key for the persisted {orders, activeKey, utcDate} snapshot.
+ * `utcDate` keeps its original name for stored-data compatibility; it now
+ * holds the Manila business day (see lib/dates.ts). */
 export const ORDERS_STORAGE_KEY = "solace:orders:v1";
+
+/** Idempotency key shape accepted by the server (`client_key`). */
+const CLIENT_KEY_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A fresh idempotency key: a UUID, or a random fallback without crypto. */
+export function newClientKey(): string {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+  } catch {
+    // Insecure context or blocked crypto — fall through.
+  }
+  let key = `k${Date.now().toString(36)}`;
+  while (key.length < 32) key += Math.random().toString(36).slice(2);
+  return key.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64);
+}
 
 function createTempOrder(tempNo: number): Order {
   return {
@@ -99,6 +133,7 @@ function createTempOrder(tempNo: number): Order {
     sale: null,
     dailySeq: null,
     tempNo,
+    clientKey: newClientKey(),
   };
 }
 
@@ -114,6 +149,33 @@ function nextTempNo(orders: Order[]): number {
       0,
     ) + 1
   );
+}
+
+/**
+ * A tab bound to an unpaid, unvoided server sale — the receipt the cashier
+ * still has to settle. These survive the business-day rollover.
+ */
+function isHeldSale(order: Order): boolean {
+  return (
+    order.sale !== null &&
+    typeof order.sale.id === "number" &&
+    order.sale.paid !== 1 &&
+    order.sale.voided !== 1
+  );
+}
+
+/** Business day of a sale from its Manila wall-time stamp, if readable. */
+function saleDay(sale: Sale | null): string | null {
+  const day = typeof sale?.created_at === "string" ? sale.created_at.slice(0, 10) : "";
+  return DAY_PATTERN.test(day) ? day : null;
+}
+
+/** Held tabs carried into a new day, each flagged with its original day. */
+function carryHeldOrders(orders: Order[], railDay: string): Order[] {
+  return orders.filter(isHeldSale).map((order) => ({
+    ...order,
+    fromDay: order.fromDay ?? saleDay(order.sale) ?? railDay,
+  }));
 }
 
 /** Never-posted empty tab: no lines and no sale. Never POSTed, safe to reap. */
@@ -192,7 +254,7 @@ function sanitizeOrder(raw: unknown): Order | null {
   // Labels are fully derived (Order #<dailySeq|tempNo>); recompute so a
   // stale or tampered stored label can never disagree with the numbers.
   const label = `Order #${dailySeq ?? source.tempNo}`;
-  return {
+  const order: Order = {
     key: source.key,
     label,
     lines,
@@ -201,18 +263,30 @@ function sanitizeOrder(raw: unknown): Order | null {
     sale,
     dailySeq,
     tempNo: source.tempNo,
+    // Pre-idempotency snapshots carry no key: mint one on load.
+    clientKey:
+      typeof source.clientKey === "string" &&
+      CLIENT_KEY_PATTERN.test(source.clientKey)
+        ? source.clientKey
+        : newClientKey(),
   };
+  if (typeof source.fromDay === "string" && DAY_PATTERN.test(source.fromDay)) {
+    order.fromDay = source.fromDay;
+  }
+  return order;
 }
 
 /**
  * Parse a stored snapshot. Returns null when there is nothing usable:
- * missing/corrupt JSON, wrong version, a stale UTC date (fresh day starts
- * over), or no surviving tabs after reaping empty temps.
+ * missing/corrupt JSON, wrong version, or no surviving tabs after reaping
+ * empty temps. A snapshot from an older business day keeps only tabs holding
+ * an unpaid server sale (flagged `fromDay`) plus one fresh temp, with
+ * `rolledOver: true`; with no held sales it is null (fresh day starts over).
  */
 export function loadOrdersSnapshot(
   raw: string | null,
   today: string,
-): { orders: Order[]; activeKey: string } | null {
+): { orders: Order[]; activeKey: string; rolledOver: boolean } | null {
   if (raw === null) return null;
   let parsed: unknown;
   try {
@@ -225,20 +299,26 @@ export function loadOrdersSnapshot(
   if (snapshot.version !== 1 || typeof snapshot.utcDate !== "string") {
     return null;
   }
-  if (snapshot.utcDate !== today) return null;
   if (!Array.isArray(snapshot.orders) || typeof snapshot.activeKey !== "string") {
     return null;
   }
-  const kept = snapshot.orders
+  const sanitized = snapshot.orders
     .map(sanitizeOrder)
-    .filter((order): order is Order => order !== null)
-    .filter((order) => !isEmptyTemp(order));
+    .filter((order): order is Order => order !== null);
+  if (snapshot.utcDate !== today) {
+    const held = carryHeldOrders(sanitized, snapshot.utcDate);
+    if (held.length === 0) return null;
+    const fresh = createTempOrder(nextTempNo(held));
+    return { orders: [...held, fresh], activeKey: fresh.key, rolledOver: true };
+  }
+  const kept = sanitized.filter((order) => !isEmptyTemp(order));
   if (kept.length === 0) return null;
   return {
     orders: kept,
     activeKey: kept.some((order) => order.key === snapshot.activeKey)
       ? (snapshot.activeKey as string)
       : kept[kept.length - 1].key,
+    rolledOver: false,
   };
 }
 
@@ -272,31 +352,44 @@ function persistSnapshot(state: {
   }
 }
 
-function defaultOrdersState(): { orders: Order[]; activeKey: string } {
+function defaultOrdersState(): {
+  orders: Order[];
+  activeKey: string;
+  rolledOver: boolean;
+} {
   const fresh = createTempOrder(1);
-  return { orders: [fresh], activeKey: fresh.key };
+  return { orders: [fresh], activeKey: fresh.key, rolledOver: false };
 }
 
-/** A fresh rail for a new UTC day, with the reset cue raised. */
-function freshDayState(): Pick<
-  OrdersState,
-  "orders" | "activeKey" | "day" | "rolloverCue"
-> {
+/**
+ * The rail for a new business day, with the reset cue raised: held unpaid
+ * sales carry over (flagged `fromDay`, numbers untouched) and one fresh temp
+ * takes the next cart. The active held tab stays selected.
+ */
+function rolloverState(
+  state: Pick<OrdersState, "orders" | "activeKey" | "day">,
+): Pick<OrdersState, "orders" | "activeKey" | "day" | "rolloverCue"> {
+  const held = carryHeldOrders(state.orders, state.day);
+  const fresh = createTempOrder(nextTempNo(held));
   return {
-    ...defaultOrdersState(),
-    day: utcToday(),
+    orders: [...held, fresh],
+    activeKey: held.some((order) => order.key === state.activeKey)
+      ? state.activeKey
+      : fresh.key,
+    day: manilaToday(),
     rolloverCue: true,
   };
 }
 
 const initial =
-  loadOrdersSnapshot(readStoredSnapshot(), utcToday()) ?? defaultOrdersState();
+  loadOrdersSnapshot(readStoredSnapshot(), manilaToday()) ?? defaultOrdersState();
 
 /**
  * Day-guard middleware: every write checks the rail's UTC day first. When the
- * rail belongs to an older day, it first resets to a fresh rail (one empty
- * temp, `day = utcToday()`, `rolloverCue: true`) and then applies the original
- * write. A keyed edit aimed at a stale tab no-ops against the fresh rail —
+ * rail belongs to an older day, it first rolls over (held unpaid sales kept
+ * with `fromDay`, one fresh empty temp, `day = manilaToday()`,
+ * `rolloverCue: true`) and then applies the original write. A keyed edit
+ * aimed at a dropped (never-posted) tab no-ops against the new rail —
  * intentional; the cue tells the owner why the cart reset.
  */
 const withDayGuard =
@@ -309,8 +402,8 @@ const withDayGuard =
         | ((state: OrdersState) => OrdersState | Partial<OrdersState>),
       replace?: boolean,
     ) => {
-      if (get().day !== utcToday()) {
-        set(freshDayState());
+      if (get().day !== manilaToday()) {
+        set(rolloverState(get()));
       }
       if (replace === true) {
         set(partial as OrdersState, true);
@@ -324,8 +417,8 @@ const withDayGuard =
 const createOrdersState: StateCreator<OrdersState, [], []> = (set) => ({
   orders: initial.orders,
   activeKey: initial.activeKey,
-  day: utcToday(),
-  rolloverCue: false,
+  day: manilaToday(),
+  rolloverCue: initial.rolledOver,
   addOrder: () =>
     set((state) => {
       const kept = state.orders.filter((order) => !isEmptyTemp(order));
@@ -398,15 +491,22 @@ const createOrdersState: StateCreator<OrdersState, [], []> = (set) => ({
     })),
   clearOrder: (key) =>
     set((state) => ({
-      orders: editOrder(state.orders, key, (order) => ({
-        ...order,
-        lines: [],
-        payment: "cash",
-        status: "open",
-        sale: null,
-        dailySeq: null,
-        label: `Order #${order.tempNo}`,
-      })),
+      orders: editOrder(state.orders, key, (order) => {
+        const { fromDay: _fromDay, ...rest } = order;
+        void _fromDay;
+        return {
+          ...rest,
+          lines: [],
+          payment: "cash",
+          status: "open",
+          sale: null,
+          dailySeq: null,
+          label: `Order #${order.tempNo}`,
+          // A key that already produced a sale is never reused; an unposted
+          // cart keeps its key so a maybe-landed POST still dedupes.
+          clientKey: order.sale !== null ? newClientKey() : order.clientKey,
+        };
+      }),
     })),
   completeOrder: (key, sale) =>
     set((state) => ({
@@ -422,6 +522,8 @@ const createOrdersState: StateCreator<OrdersState, [], []> = (set) => ({
           sale,
           dailySeq: seq,
           label: `Order #${seq}`,
+          // The key is spent on this sale; any later POST gets a new one.
+          clientKey: newClientKey(),
         };
       }),
     })),
@@ -482,6 +584,7 @@ const createOrdersState: StateCreator<OrdersState, [], []> = (set) => ({
         sale,
         dailySeq: seq,
         tempNo,
+        clientKey: newClientKey(),
       };
       // Reap never-posted empty temps so the bound label never duplicates
       // a visible temp label; an existing key is refreshed in place.
@@ -510,9 +613,10 @@ useOrders.subscribe((state) => {
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
     if (event.key !== ORDERS_STORAGE_KEY) return;
-    const today = utcToday();
+    const today = manilaToday();
     const snapshot = loadOrdersSnapshot(event.newValue, today);
-    if (snapshot === null) return;
+    // Only adopt a same-day rail; a stale writer never wipes this tab.
+    if (snapshot === null || snapshot.rolledOver) return;
     useOrders.setState({
       orders: snapshot.orders,
       activeKey: snapshot.activeKey,

@@ -20,7 +20,7 @@ afterAll(async () => {
 describe("PGlite dev server", () => {
   it("serves health and a seeded menu", async () => {
     const health = await fetch(`http://127.0.0.1:${dev.port}/api/health`);
-    expect(await health.json()).toEqual({ ok: true });
+    expect(await health.json()).toEqual({ ok: true, db: "ok" });
 
     const login = await fetch(`http://127.0.0.1:${dev.port}/api/auth/login`, {
       method: "POST",

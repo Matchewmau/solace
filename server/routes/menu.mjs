@@ -1,31 +1,37 @@
 import { isConstraintViolation } from "../db/sql.mjs";
-import { isInt, parseId, sendError } from "../http.mjs";
+import { TEXT_MAX, cleanText, isInt, parseId, sendError } from "../http.mjs";
 import { parseVariants } from "../variants.mjs";
 
 export function registerMenuRoutes(app, { db }) {
   // --- categories ---
   app.get("/api/categories", async (req, res) => {
     const rows = await db.all(
-      "SELECT id, name, sort FROM categories ORDER BY sort, id",
+      "SELECT id, name, sort, has_variants FROM categories ORDER BY sort, id",
     );
     res.json(rows);
   });
 
   app.post("/api/categories", async (req, res) => {
     const { name, sort = 0 } = req.body ?? {};
-    if (typeof name !== "string" || name.trim() === "") {
-      return sendError(res, 400, "name is required");
+    const cleanName = cleanText(name, TEXT_MAX.category);
+    if (cleanName === null) {
+      return sendError(res, 400, `name is required (at most ${TEXT_MAX.category} characters)`);
     }
     if (!isInt(sort)) {
       return sendError(res, 400, "sort must be an integer");
     }
+    // has_variants: explicit 0/1, else the legacy default (only "Food").
+    const hasVariants = req.body?.has_variants ?? (cleanName === "Food" ? 1 : 0);
+    if (hasVariants !== 0 && hasVariants !== 1) {
+      return sendError(res, 400, "has_variants must be 0 or 1");
+    }
     try {
       const info = await db.run(
-        "INSERT INTO categories (name, sort) VALUES (?, ?) returning id",
-        [name.trim(), sort],
+        "INSERT INTO categories (name, sort, has_variants) VALUES (?, ?, ?) returning id",
+        [cleanName, sort, hasVariants],
       );
       const row = await db.get(
-        "SELECT id, name, sort FROM categories WHERE id = ?",
+        "SELECT id, name, sort, has_variants FROM categories WHERE id = ?",
         [info.lastInsertRowid],
       );
       res.status(201).json(row);
@@ -40,7 +46,7 @@ export function registerMenuRoutes(app, { db }) {
   app.get("/api/categories/:id", async (req, res) => {
     const id = parseId(req.params.id);
     const row = id
-      ? await db.get("SELECT id, name, sort FROM categories WHERE id = ?", [
+      ? await db.get("SELECT id, name, sort, has_variants FROM categories WHERE id = ?", [
           id,
         ])
       : undefined;
@@ -51,22 +57,33 @@ export function registerMenuRoutes(app, { db }) {
   app.patch("/api/categories/:id", async (req, res) => {
     const id = parseId(req.params.id);
     const current = id
-      ? await db.get("SELECT id, name, sort FROM categories WHERE id = ?", [
+      ? await db.get("SELECT id, name, sort, has_variants FROM categories WHERE id = ?", [
           id,
         ])
       : undefined;
     if (!current) return sendError(res, 404, "category not found");
-    const { name = current.name, sort = current.sort } = req.body ?? {};
-    if (typeof name !== "string" || name.trim() === "") {
-      return sendError(res, 400, "name is required");
+    const {
+      name = current.name,
+      sort = current.sort,
+      has_variants: hasVariants = current.has_variants,
+    } = req.body ?? {};
+    const cleanName = cleanText(name, TEXT_MAX.category);
+    if (cleanName === null) {
+      return sendError(res, 400, `name is required (at most ${TEXT_MAX.category} characters)`);
     }
     if (!isInt(sort)) {
       return sendError(res, 400, "sort must be an integer");
     }
+    if (hasVariants !== 0 && hasVariants !== 1) {
+      return sendError(res, 400, "has_variants must be 0 or 1");
+    }
     try {
-      await db.run("UPDATE categories SET name = ?, sort = ? WHERE id = ?", [
-        name.trim(),
+      // Renaming a category never changes its variant support; only an
+      // explicit has_variants does.
+      await db.run("UPDATE categories SET name = ?, sort = ?, has_variants = ? WHERE id = ?", [
+        cleanName,
         sort,
+        hasVariants,
         id,
       ]);
     } catch (err) {
@@ -76,7 +93,7 @@ export function registerMenuRoutes(app, { db }) {
       throw err;
     }
     res.json(
-      await db.get("SELECT id, name, sort FROM categories WHERE id = ?", [id]),
+      await db.get("SELECT id, name, sort, has_variants FROM categories WHERE id = ?", [id]),
     );
   });
 
@@ -104,13 +121,15 @@ export function registerMenuRoutes(app, { db }) {
     return { ...row, variants: parseVariants(row.variants) };
   }
 
-  // Variants exist for Food only. Drinks come iced only, so a drink option
-  // is noise: writes ignore it and the boot migration clears legacy rows.
+  // Variants exist only for categories flagged has_variants (Food by
+  // default). Drinks come iced only, so a drink option is noise: writes
+  // ignore it. The flag, not the category name, decides, so renaming
+  // "Food" can never wipe its items' options.
   async function categoryAllowsVariants(categoryId) {
-    const row = await db.get("SELECT name FROM categories WHERE id = ?", [
+    const row = await db.get("SELECT has_variants FROM categories WHERE id = ?", [
       categoryId,
     ]);
-    return row?.name === "Food";
+    return row?.has_variants === 1;
   }
 
   // Accept array or comma string; split commas, trim, drop empties,
@@ -202,8 +221,8 @@ export function registerMenuRoutes(app, { db }) {
     ) {
       return sendError(res, 400, "unknown category_id");
     }
-    if (typeof name !== "string" || name.trim() === "") {
-      return sendError(res, 400, "name is required");
+    if (cleanText(name, TEXT_MAX.name) === null) {
+      return sendError(res, 400, `name is required (at most ${TEXT_MAX.name} characters)`);
     }
     if (!isInt(price_cents) || price_cents < 0) {
       return sendError(res, 400, "price_cents must be a non-negative integer");
@@ -224,8 +243,8 @@ export function registerMenuRoutes(app, { db }) {
       if (normalized.error) return sendError(res, 400, normalized.error);
       variants = normalized.variants;
     }
-    // App-level duplicate guard: schema has no UNIQUE(category_id, name),
-    // so check before insert (keeps POS buttons duplicate-free on prod DBs).
+    // Friendly duplicate check; UNIQUE(category_id, name) (migration 0002)
+    // is the real guarantee and is also mapped to this 400 below.
     const trimmedName = name.trim();
     const clash = await db.get(
       "SELECT id FROM menu_items WHERE category_id = ? AND name = ?",
@@ -295,8 +314,8 @@ export function registerMenuRoutes(app, { db }) {
     ) {
       return sendError(res, 400, "unknown category_id");
     }
-    if (typeof name !== "string" || name.trim() === "") {
-      return sendError(res, 400, "name is required");
+    if (cleanText(name, TEXT_MAX.name) === null) {
+      return sendError(res, 400, `name is required (at most ${TEXT_MAX.name} characters)`);
     }
     if (!isInt(price_cents) || price_cents < 0) {
       return sendError(res, 400, "price_cents must be a non-negative integer");
@@ -374,6 +393,9 @@ export function registerMenuRoutes(app, { db }) {
   app.delete("/api/menu_items/:id", async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) return sendError(res, 404, "menu item not found");
+    if (await db.get("SELECT id FROM recipes WHERE menu_item_id = ?", [id])) {
+      return sendError(res, 400, "menu item has a recipe guide; delete the guide first");
+    }
     try {
       const info = await db.run("DELETE FROM menu_items WHERE id = ?", [id]);
       if (info.changes === 0) return sendError(res, 404, "menu item not found");

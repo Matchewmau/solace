@@ -38,6 +38,8 @@ const EAGER_CHAIN = [
   "./DataTable.tsx",
   "./PaySheet.tsx",
   "./icons.tsx",
+  "./RouteFallback.tsx",
+  "./AuthProvider.tsx",
 ];
 
 describe("eager-chunk guard", () => {

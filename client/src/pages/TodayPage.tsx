@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -6,9 +6,9 @@ import {
   fetchSalesForDate,
   fetchSummary,
   patchSaleVoid,
-  utcToday,
   type SaleRow,
 } from "../api/sales";
+import { useBusinessDay } from "../lib/dates";
 import { formatPeso } from "../lib/formatPeso";
 import { useOrders } from "../store/orders";
 import SaleDetailDialog from "../components/SaleDetailDialog";
@@ -25,7 +25,7 @@ import { Badge, Button, EmptyState, PageFrame, StatChip } from "../components/ui
  * unpaid sales can still be settled via Order Details.
  */
 export default function TodayPage() {
-  const today = useMemo(() => utcToday(), []);
+  const today = useBusinessDay();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const orders = useOrders((s) => s.orders);

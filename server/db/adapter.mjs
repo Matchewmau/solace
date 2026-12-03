@@ -57,7 +57,11 @@ export function createSingleConnectionAdapter(connection, { lock } = {}) {
     return run;
   });
   const raw = (text, params) => connection.query(text, params);
-  const txApi = createQueryApi(raw);
+  const rawExec = (sql) =>
+    connection.exec ? connection.exec(sql) : raw(sql, []);
+  // Multi-statement SQL needs the simple-query path (PGlite exec) inside a
+  // transaction too, not just at the top level.
+  const txApi = { ...createQueryApi(raw), exec: rawExec };
   // PGlite has one connection. Serialize every public query, not just
   // transactions, so a query cannot interleave with an open transaction.
   const api = createQueryApi((text, params) =>
@@ -66,9 +70,7 @@ export function createSingleConnectionAdapter(connection, { lock } = {}) {
   return {
     ...api,
     exec(sql) {
-      return acquire(() =>
-        connection.exec ? connection.exec(sql) : raw(sql, []),
-      );
+      return acquire(() => rawExec(sql));
     },
     tx(callback) {
       return acquire(async () => {

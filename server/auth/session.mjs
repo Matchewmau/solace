@@ -1,15 +1,26 @@
+import { createHash } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 
-export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+export const SESSION_TTL_SECONDS = 14 * 24 * 60 * 60;
 const ALGORITHM = "HS256";
 
 function secretKey(config) {
   return new TextEncoder().encode(config.sessionSecret);
 }
 
+// Credential version: changes whenever SOLACE_USER or SOLACE_PASS changes,
+// so rotating the password revokes every existing session cookie without a
+// session table. Only a short hash prefix rides in the token.
+export function credentialVersion(config) {
+  return createHash("sha256")
+    .update(`${config.user}\u0000${config.pass}\u0000${config.sessionSecret}`)
+    .digest("base64url")
+    .slice(0, 16);
+}
+
 export async function createSessionToken(config, { now = new Date() } = {}) {
   const issuedAt = Math.floor(now.getTime() / 1000);
-  return new SignJWT({ sub: config.user })
+  return new SignJWT({ sub: config.user, ver: credentialVersion(config) })
     .setProtectedHeader({ alg: ALGORITHM })
     .setIssuedAt(issuedAt)
     .setExpirationTime(issuedAt + SESSION_TTL_SECONDS)
@@ -23,7 +34,7 @@ export async function verifySessionToken(token, config, { now } = {}) {
       algorithms: [ALGORITHM],
       currentDate: now,
     });
-    return payload.sub === config.user;
+    return payload.sub === config.user && payload.ver === credentialVersion(config);
   } catch {
     return false;
   }

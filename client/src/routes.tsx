@@ -1,6 +1,6 @@
 import { Suspense, lazy, type ReactNode } from "react";
 import type { RouteObject } from "react-router-dom";
-import { Navigate, Outlet } from "react-router-dom";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
 import InventoryPage from "./pages/InventoryPage";
 import InventoryHistoryPage from "./pages/InventoryHistoryPage";
 import PosPage from "./pages/PosPage";
@@ -9,7 +9,7 @@ import HistoryPage from "./pages/HistoryPage";
 import LoginPage from "./pages/LoginPage";
 import { AuthedLayout } from "./components/AppHeader";
 import { useAuth } from "./components/AuthProvider";
-import { PageFrame } from "./components/ui";
+import { RouteFallback, SessionFallback } from "./components/RouteFallback";
 
 /**
  * Binding route table for Tasks 7, 9–14.
@@ -40,29 +40,6 @@ const FinanceSalariesPage = lazy(() => import("./pages/FinanceSalariesPage"));
 const FinanceLoansPage = lazy(() => import("./pages/FinanceLoansPage"));
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
 const ShowcasePage = lazy(() => import("./pages/ShowcasePage"));
-
-/** Static brand fallback shell for lazy route boundaries. */
-function RouteFallback({
-  eyebrow,
-  title,
-  tagline,
-}: {
-  eyebrow: string;
-  title: string;
-  tagline: string;
-}) {
-  return (
-    <main className="min-h-screen bg-paper text-ink">
-      <PageFrame>
-        <div className="flex flex-col gap-3">
-          <p className="label text-xs text-muted">{eyebrow}</p>
-          <h1 className="text-4xl font-semibold">{title}</h1>
-          <p className="text-sm text-muted">{tagline}</p>
-        </div>
-      </PageFrame>
-    </main>
-  );
-}
 
 function withBrandFallback(
   node: ReactNode,
@@ -181,10 +158,22 @@ export const routes: RouteObject[] = [
   },
 ];
 
-/** Logged-out visits bounce to /login; post-login always lands /dashboard. */
+/**
+ * Logged-out visits bounce to /login carrying the current location as
+ * router state `from`, so login (or a 401 mid-shift) returns the user to the
+ * page they were on. While the session is unknown — first probe or retrying
+ * an unreachable server — the brand shell shows instead of a blank page.
+ */
 function RequireAuth() {
-  const { loggedIn, ready } = useAuth();
-  if (!ready) return null;
-  if (!loggedIn) return <Navigate to="/login" replace />;
+  const { loggedIn, ready, reconnecting, signedOut } = useAuth();
+  const location = useLocation();
+  if (!ready) return <SessionFallback reconnecting={reconnecting} />;
+  if (!loggedIn) {
+    // A deliberate Log out starts the next login fresh at the dashboard; only
+    // an expired or revoked session returns the user to where they were.
+    if (signedOut) return <Navigate to="/login" replace />;
+    const from = `${location.pathname}${location.search}${location.hash}`;
+    return <Navigate to="/login" replace state={{ from }} />;
+  }
   return <Outlet />;
 }

@@ -5,9 +5,9 @@ const ctx = await createTestContext();
 afterAll(() => ctx.close());
 
 describe("health", () => {
-  it("is public and returns {ok:true}", async () => {
+  it("is public and reports database reachability", async () => {
     const res = await ctx.anon.get("/api/health").expect(200);
-    expect(res.body).toEqual({ ok: true });
+    expect(res.body).toEqual({ ok: true, db: "ok" });
   });
 });
 

@@ -110,11 +110,55 @@ describe("finance API", () => {
       const child = (await listBills()).find(
         (row) => row.source_bill_id === parent.id,
       );
+      // due_day keeps the series anchor (31), so the cycle after February
+      // returns to the 31st instead of drifting to the 28th forever.
       expect(child).toMatchObject({
         due_date: "2027-02-28",
-        due_day: 28,
+        due_day: 31,
         frequency: "monthly",
       });
+      await ctx.api.patch(`/api/bills/${child.id}`).send({ paid: 1 }).expect(200);
+      const march = (await listBills()).find((row) => row.source_bill_id === child.id);
+      expect(march).toMatchObject({ due_date: "2027-03-31", due_day: 31 });
+    });
+
+    it("a bill created already paid still spawns its next cycle", async () => {
+      const bill = await createBill({
+        name: "Prepaid Rent",
+        amount_cents: 900,
+        due_date: "2027-01-31",
+        paid: 1,
+      });
+      expect(bill.paid).toBe(1);
+      const child = (await listBills()).find((row) => row.source_bill_id === bill.id);
+      expect(child).toMatchObject({ due_date: "2027-02-28", paid: 0 });
+    });
+
+    it("unpay refuses when the spawned next cycle was edited", async () => {
+      const bill = await createBill({ name: "Edited Next", amount_cents: 500, due_date: "2027-03-05" });
+      await ctx.api.patch(`/api/bills/${bill.id}`).send({ paid: 1 }).expect(200);
+      const child = (await listBills()).find((row) => row.source_bill_id === bill.id);
+      await ctx.api.patch(`/api/bills/${child.id}`).send({ amount_cents: 777 }).expect(200);
+      const res = await ctx.api.patch(`/api/bills/${bill.id}`).send({ paid: 0 }).expect(400);
+      expect(res.body.error).toMatch(/edited/);
+      expect((await listBills()).some((row) => row.id === child.id)).toBe(true);
+    });
+
+    it("deleting a paid occurrence keeps its next cycle", async () => {
+      const bill = await createBill({ name: "Delete Parent", amount_cents: 500, due_date: "2027-04-05" });
+      await ctx.api.patch(`/api/bills/${bill.id}`).send({ paid: 1 }).expect(200);
+      const child = (await listBills()).find((row) => row.source_bill_id === bill.id);
+      await ctx.api.delete(`/api/bills/${bill.id}`).expect(204);
+      const kept = (await listBills()).find((row) => row.id === child.id);
+      expect(kept).toMatchObject({ source_bill_id: null, paid: 0 });
+    });
+
+    it("huge ids and amounts are 400/404, never 500", async () => {
+      await ctx.api.get("/api/bills/99999999999").expect(404);
+      await ctx.api
+        .post("/api/bills")
+        .send({ name: "Big", amount_cents: 3_000_000_000, due_date: "2027-01-01" })
+        .expect(400);
     });
 
     it("does not create an occurrence past the inclusive end date", async () => {

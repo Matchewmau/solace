@@ -21,4 +21,17 @@ describe("vercel routing config", () => {
       destination: "/index.html",
     });
   });
+
+  it("sends security headers on every response, including the static SPA", () => {
+    const all = config.headers.find((entry) => entry.source === "/(.*)");
+    const keys = Object.fromEntries(all.headers.map((h) => [h.key, h.value]));
+    expect(keys["Content-Security-Policy"]).toContain("frame-ancestors 'none'");
+    expect(keys["Content-Security-Policy"]).toContain("script-src 'self'");
+    expect(keys["Strict-Transport-Security"]).toMatch(/max-age=[0-9]+/);
+    expect(keys["X-Content-Type-Options"]).toBe("nosniff");
+  });
+
+  it("runs the nightly backup cron at 03:00 Manila", () => {
+    expect(config.crons).toEqual([{ path: "/api/cron/backup", schedule: "0 19 * * *" }]);
+  });
 });

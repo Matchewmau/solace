@@ -5,6 +5,7 @@
  * route guard lands on /login.
  */
 import { authFetch } from "../lib/auth";
+import { ApiError } from "../lib/http";
 
 export interface StockItem {
   id: number;
@@ -59,7 +60,7 @@ export function adjustmentDelta(
 async function getJson<T>(url: string): Promise<T> {
   const res = await authFetch(url);
   if (!res.ok) {
-    throw new Error(`Request failed: ${res.status} ${url}`);
+    throw new ApiError(`Request failed: ${res.status} ${url}`, res.status);
   }
   return (await res.json()) as T;
 }
@@ -71,7 +72,7 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    throw new Error(await readApiError(res, url));
+    throw new ApiError(await readApiError(res, url), res.status);
   }
   return (await res.json()) as T;
 }
@@ -149,7 +150,7 @@ async function patchJson<T>(url: string, body: unknown): Promise<T> {
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    throw new Error(await readApiError(res, url));
+    throw new ApiError(await readApiError(res, url), res.status);
   }
   return (await res.json()) as T;
 }
@@ -161,6 +162,6 @@ async function patchJson<T>(url: string, body: unknown): Promise<T> {
 export async function deleteStockItem(id: number): Promise<void> {
   const res = await authFetch(`/api/stock_items/${id}`, { method: "DELETE" });
   if (!res.ok) {
-    throw new Error(await readApiError(res, `/api/stock_items/${id}`));
+    throw new ApiError(await readApiError(res, `/api/stock_items/${id}`), res.status);
   }
 }

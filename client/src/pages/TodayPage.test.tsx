@@ -1,3 +1,4 @@
+import { manilaToday } from "../lib/dates";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -8,7 +9,7 @@ import { setSessionState } from "../lib/auth";
 import { useOrders } from "../store/orders";
 import type { Sale, SaleRow } from "../api/sales";
 
-const today = new Date().toISOString().slice(0, 10);
+const today = manilaToday();
 
 const categories = [{ id: 1, name: "Espresso", sort: 1 }];
 const items = [
@@ -73,7 +74,7 @@ function renderAt(path: string) {
 function resetOrders() {
   useOrders.setState({
     orders: [
-      { key: "order-1", label: "Order #1", lines: [], payment: "cash", status: "open", sale: null, dailySeq: null, tempNo: 1 },
+      { key: "order-1", label: "Order #1", lines: [], payment: "cash", status: "open", sale: null, dailySeq: null, tempNo: 1, clientKey: "ck-1" },
     ],
     activeKey: "order-1",
   });
@@ -319,6 +320,7 @@ describe("TodayPage", () => {
           sale: fullSale(4),
           dailySeq: 1,
           tempNo: 1,
+          clientKey: "ck-1",
         },
       ],
       activeKey: "order-1",
@@ -347,6 +349,7 @@ describe("TodayPage", () => {
           sale: { ...fullSale(4), paid: 1 },
           dailySeq: 3,
           tempNo: 3,
+          clientKey: "ck-3",
         },
       ],
       activeKey: "order-3",
@@ -422,6 +425,7 @@ describe("TodayPage", () => {
           sale: null,
           dailySeq: null,
           tempNo: 1,
+          clientKey: "ck-1",
         },
         {
           key: "order-sale-24",
@@ -432,6 +436,7 @@ describe("TodayPage", () => {
           sale: fullSale(24),
           dailySeq: 1,
           tempNo: 2,
+          clientKey: "ck-2",
         },
       ],
       activeKey: "order-1",
@@ -472,7 +477,10 @@ describe("TodayPage", () => {
 
   it("logged-out visits bounce to /login", async () => {
     setSessionState("unknown");
-    globalThis.fetch = vi.fn(async () => ok([])) as typeof fetch;
+    // Only an explicit {loggedIn:false} (or a 401) means logged out.
+    globalThis.fetch = vi.fn(async (url: unknown) =>
+      String(url) === "/api/auth/session" ? ok({ loggedIn: false }) : ok([]),
+    ) as typeof fetch;
     renderAt("/today");
     await screen.findByRole("heading", { name: "Login" });
   });

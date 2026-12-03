@@ -1,4 +1,4 @@
-import { isInt, parseId, sendError } from "../http.mjs";
+import { cleanText, isInt, parseId, sendError, TEXT_MAX } from "../http.mjs";
 
 export function registerRecipesRoutes(app, { db }) {
   // --- recipes (read-only barista guide; seeded from the brew PDF) ---
@@ -59,7 +59,7 @@ export function registerRecipesRoutes(app, { db }) {
     }
     const clean = [];
     for (const line of lines) {
-      if (typeof line?.ingredient !== "string" || line.ingredient.trim() === "") {
+      if (cleanText(line?.ingredient, TEXT_MAX.name) === null) {
         return { error: "ingredient is required" };
       }
       const qty = line?.qty ?? null;
@@ -70,7 +70,7 @@ export function registerRecipesRoutes(app, { db }) {
         return { error: "qty must be a non-negative number or null" };
       }
       const unit = line?.unit ?? null;
-      if (unit !== null && typeof unit !== "string") {
+      if (unit !== null && (typeof unit !== "string" || unit.length > TEXT_MAX.unit)) {
         return { error: "unit must be a string or null" };
       }
       clean.push({ ingredient: line.ingredient.trim(), qty, unit });
@@ -84,11 +84,12 @@ export function registerRecipesRoutes(app, { db }) {
       return sendError(res, 400, "menu_item_id must be an integer");
     }
     const item = await db.get(
-      "SELECT mi.id, c.name AS category FROM menu_items mi JOIN categories c ON c.id = mi.category_id WHERE mi.id = ?",
+      "SELECT mi.id, c.has_variants FROM menu_items mi JOIN categories c ON c.id = mi.category_id WHERE mi.id = ?",
       [menu_item_id],
     );
     if (!item) return sendError(res, 400, "unknown menu_item_id");
-    if (item.category === "Food") {
+    // Food (variant) categories have no drink guides.
+    if (item.has_variants === 1) {
       return sendError(res, 400, "food items cannot have guides");
     }
     if (
@@ -98,7 +99,7 @@ export function registerRecipesRoutes(app, { db }) {
     ) {
       return sendError(res, 400, "recipe already exists for this menu item");
     }
-    if (typeof steps !== "string" || steps.trim() === "") {
+    if (cleanText(steps, TEXT_MAX.steps) === null) {
       return sendError(res, 400, "steps is required");
     }
     const validated = validateRecipeLines(lines);
@@ -134,7 +135,7 @@ export function registerRecipesRoutes(app, { db }) {
       return sendError(res, 400, "menu_item_id cannot be changed");
     }
     const steps = req.body?.steps ?? current.steps;
-    if (typeof steps !== "string" || steps.trim() === "") {
+    if (cleanText(steps, TEXT_MAX.steps) === null) {
       return sendError(res, 400, "steps is required");
     }
     let nextLines = null;

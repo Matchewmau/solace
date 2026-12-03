@@ -1,10 +1,10 @@
-import { isValidDateString, nowStamp, utcToday } from "../dates.mjs";
-import { paidFilter, parseId, sendError, validateMoney } from "../http.mjs";
+import { isValidDateString, nowStamp, manilaToday } from "../dates.mjs";
+import { cleanText, paidFilter, parseId, sendError, TEXT_MAX, validateMoney } from "../http.mjs";
 
 export function registerPayablesRoutes(app, { db }) {
   // --- payables (to-pay list with due dates) ---
-  // OVERDUE RULING: "today" is the UTC calendar date. A payable is overdue
-  // when paid = 0 AND due_date < today-UTC. Plain string comparison is valid
+  // OVERDUE RULING: "today" is the Manila business day. A payable is overdue
+  // when paid = 0 AND due_date < today (Manila). Plain string comparison is valid
   // because due_date is stored zero-padded as YYYY-MM-DD.
   const PAYABLE_COLS = "id, label, amount_cents, due_date, paid, paid_at";
 
@@ -13,7 +13,7 @@ export function registerPayablesRoutes(app, { db }) {
   }
 
   function validatePayableFields({ label, amount_cents, due_date, paid }) {
-    if (typeof label !== "string" || label.trim() === "") {
+    if (cleanText(label, TEXT_MAX.label) === null) {
       return "label is required";
     }
     if (!validateMoney(amount_cents)) {
@@ -42,7 +42,7 @@ export function registerPayablesRoutes(app, { db }) {
         return sendError(res, 400, "overdue must be 1");
       }
       where.push("paid = 0 AND due_date < ?");
-      params.push(utcToday());
+      params.push(manilaToday());
     }
     if (req.query.due_before !== undefined) {
       const cutoff = String(req.query.due_before);

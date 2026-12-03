@@ -1,6 +1,13 @@
-import { nowStamp } from "../dates.mjs";
-import { isInt, parseId, sendError } from "../http.mjs";
+import { addDays, isValidDateString, manilaToday, nowStamp } from "../dates.mjs";
+import { INT_MAX, isId, isInt, parseId, sendError } from "../http.mjs";
+import { isConstraintViolation } from "../db/sql.mjs";
 import { parseVariants } from "../variants.mjs";
+
+const MAX_LINES = 50;
+const MAX_QTY = 999;
+const MAX_PAGE = 500;
+const CLIENT_KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const STAMP_RE = /^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?$/;
 
 export function registerSalesRoutes(app, { db }) {
   // --- sales ---
@@ -24,156 +31,209 @@ export function registerSalesRoutes(app, { db }) {
     return sale;
   }
 
-  // Shared by POST /api/sales and PUT /api/sales/:id/items: look up ACTIVE
-  // prices and compute the total server-side. Client-supplied totals are
-  // ignored (never read). Returns {lines} or {error}.
-  async function resolveItemLines(items) {
+  const lineKey = (menuItemId, variant) => `${menuItemId}\u0000${variant ?? ""}`;
+
+  // Shared by POST /api/sales and PUT /api/sales/:id/items. Client-supplied
+  // prices and totals are never read. New lines are priced from ACTIVE menu
+  // items. On an edit, a line already on the sale (same item + variant) keeps
+  // its recorded unit price and stays allowed even if the item has since been
+  // deactivated, so a correction never silently reprices history.
+  // Returns {lines, total} or {error}.
+  async function resolveItemLines(q, items, { existing = [] } = {}) {
     if (!Array.isArray(items) || items.length === 0) {
       return { error: "items must be a non-empty array" };
     }
-    const lines = [];
+    if (items.length > MAX_LINES) {
+      return { error: `items must have at most ${MAX_LINES} lines` };
+    }
     for (const line of items) {
-      const menuItemId = line?.menu_item_id;
-      const qty = line?.qty;
-      if (!isInt(menuItemId)) {
+      if (!isId(line?.menu_item_id)) {
         return { error: "menu_item_id must be an integer" };
       }
-      if (!isInt(qty) || qty < 1) {
-        return { error: "qty must be an integer of at least 1" };
+      if (!isInt(line?.qty) || line.qty < 1 || line.qty > MAX_QTY) {
+        return { error: `qty must be an integer from 1 to ${MAX_QTY}` };
       }
-      const menuItem = await db.get(
-        "SELECT id, price_cents, variants FROM menu_items WHERE id = ? AND active = 1",
-        [menuItemId],
-      );
-      if (!menuItem) {
-        return { error: `unknown or inactive menu_item_id: ${menuItemId}` };
+    }
+    const ids = [...new Set(items.map((line) => line.menu_item_id))];
+    const menuRows = await q.all(
+      "SELECT id, price_cents, variants, active FROM menu_items WHERE id = ANY(?::int[])",
+      [ids],
+    );
+    const menuById = new Map(menuRows.map((row) => [row.id, row]));
+    const recorded = new Map(
+      existing.map((line) => [lineKey(line.menu_item_id, line.variant), line.unit_price_cents]),
+    );
+
+    const lines = [];
+    let total = 0;
+    for (const line of items) {
+      const menuItem = menuById.get(line.menu_item_id);
+      const variant = line.variant ?? null;
+      const key = lineKey(line.menu_item_id, variant);
+      const keptPrice = recorded.get(key);
+      if (!menuItem || (menuItem.active !== 1 && keptPrice === undefined)) {
+        return { error: `unknown or inactive menu_item_id: ${line.menu_item_id}` };
       }
-      const allowed = parseVariants(menuItem.variants);
-      const variant = line?.variant ?? null;
-      if (variant === null) {
-        lines.push({
-          menu_item_id: menuItem.id,
-          qty,
-          unit_price_cents: menuItem.price_cents,
-          variant: null,
-        });
-        continue;
+      if (variant !== null) {
+        const allowed = parseVariants(menuItem.variants);
+        if (typeof variant !== "string" || (!allowed.includes(variant) && keptPrice === undefined)) {
+          return { error: `unknown variant: ${variant}` };
+        }
       }
-      if (typeof variant !== "string" || !allowed.includes(variant)) {
-        return { error: `unknown variant: ${variant}` };
-      }
+      const unitPrice = keptPrice ?? menuItem.price_cents;
+      total += unitPrice * line.qty;
       lines.push({
         menu_item_id: menuItem.id,
-        qty,
-        unit_price_cents: menuItem.price_cents,
+        qty: line.qty,
+        unit_price_cents: unitPrice,
         variant,
       });
     }
-    return { lines };
+    if (total > INT_MAX) {
+      return { error: "sale total is too large" };
+    }
+    return { lines, total };
+  }
+
+  async function insertLines(tx, saleId, lines) {
+    for (const line of lines) {
+      await tx.run(
+        `insert into sale_items
+           (sale_id, menu_item_id, qty, unit_price_cents, variant)
+         values (?, ?, ?, ?, ?)`,
+        [saleId, line.menu_item_id, line.qty, line.unit_price_cents, line.variant],
+      );
+    }
   }
 
   app.post("/api/sales", async (req, res) => {
     const { payment, items, paid = 0 } = req.body ?? {};
+    const clientKey = req.body?.client_key ?? null;
     if (payment !== "cash" && payment !== "gcash") {
       return sendError(res, 400, "payment must be 'cash' or 'gcash'");
     }
     if (paid !== 0 && paid !== 1) {
       return sendError(res, 400, "paid must be 0 or 1");
     }
-    // Look up ACTIVE prices; the total is always computed server-side.
-    const resolved = await resolveItemLines(items);
+    if (clientKey !== null && (typeof clientKey !== "string" || !CLIENT_KEY_RE.test(clientKey))) {
+      return sendError(res, 400, "client_key must be 1-64 letters, digits, - or _");
+    }
+    // IDEMPOTENCY: the POS sends one client_key per order. A retry after a
+    // lost response returns the sale that was already recorded (200), never
+    // a duplicate with a new Order #.
+    const replay = async () => {
+      if (clientKey === null) return false;
+      const prior = await db.get("SELECT id FROM sales WHERE client_key = ?", [clientKey]);
+      if (!prior) return false;
+      res.status(200).json(await saleWithItems(db, prior.id));
+      return true;
+    };
+    if (await replay()) return;
+
+    const resolved = await resolveItemLines(db, items);
     if (resolved.error) {
       return sendError(res, 400, resolved.error);
     }
-    const lines = resolved.lines;
-    const total = lines.reduce(
-      (sum, line) => sum + line.unit_price_cents * line.qty,
-      0,
-    );
     // The server owns the daily Order # sequence. The sale_days upsert
     // allocates the next number atomically inside the same transaction as
     // the sale and its items, so concurrent Done taps can never duplicate
     // numbers and hard deletes leave an intentional gap.
     const stamp = nowStamp();
     const day = stamp.slice(0, 10);
-    const result = await db.tx(async (tx) => {
-      const dayRow = await tx.get(
-        `insert into sale_days (day, last_seq) values (?, 1)
-         on conflict (day) do update set last_seq = sale_days.last_seq + 1
-         returning last_seq`,
-        [day],
-      );
-      const sale = await tx.run(
-        `insert into sales
-           (total_cents, payment, paid, daily_seq, created_at)
-         values (?, ?, ?, ?, ?) returning id`,
-        [total, payment, paid, dayRow.last_seq, stamp],
-      );
-      for (const line of lines) {
-        await tx.run(
-          `insert into sale_items
-             (sale_id, menu_item_id, qty, unit_price_cents, variant)
-           values (?, ?, ?, ?, ?)`,
-          [
-            sale.lastInsertRowid,
-            line.menu_item_id,
-            line.qty,
-            line.unit_price_cents,
-            line.variant,
-          ],
+    let saleId;
+    try {
+      saleId = await db.tx(async (tx) => {
+        const dayRow = await tx.get(
+          `insert into sale_days (day, last_seq) values (?, 1)
+           on conflict (day) do update set last_seq = sale_days.last_seq + 1
+           returning last_seq`,
+          [day],
         );
-      }
-      return sale.lastInsertRowid;
-    });
-    res.status(201).json(await saleWithItems(db, result));
+        const sale = await tx.run(
+          `insert into sales
+             (total_cents, payment, paid, daily_seq, created_at, client_key)
+           values (?, ?, ?, ?, ?, ?) returning id`,
+          [resolved.total, payment, paid, dayRow.last_seq, stamp, clientKey],
+        );
+        await insertLines(tx, sale.lastInsertRowid, resolved.lines);
+        return sale.lastInsertRowid;
+      });
+    } catch (err) {
+      // Two concurrent retries with the same key: the loser replays.
+      if (isConstraintViolation(err) && (await replay())) return;
+      throw err;
+    }
+    res.status(201).json(await saleWithItems(db, saleId));
   });
 
+  // Filters: voided=0|1, since/until (YYYY-MM-DD or full stamp; a bare
+  // until date includes that whole day). Without ?limit the full ascending
+  // list is returned (legacy). With ?limit=N (1-500) rows come newest first,
+  // optionally only ids below ?before_id, for paging.
   app.get("/api/sales", async (req, res) => {
     const where = [];
     const params = [];
-    if (req.query.voided !== undefined) {
-      if (req.query.voided !== "0" && req.query.voided !== "1") {
+    const { voided, since, until, limit, before_id: beforeId } = req.query;
+    if (voided !== undefined) {
+      if (voided !== "0" && voided !== "1") {
         return sendError(res, 400, "voided must be 0 or 1");
       }
       where.push("voided = ?");
-      params.push(Number(req.query.voided));
+      params.push(Number(voided));
     }
-    // ISO date prefix filters on the sortable YYYY-MM-DD HH:MM:SS stamps.
-    if (req.query.since !== undefined) {
+    for (const [name, value] of [["since", since], ["until", until]]) {
+      if (value === undefined) continue;
+      if (typeof value !== "string" || !STAMP_RE.test(value) || !isValidDateString(value.slice(0, 10))) {
+        return sendError(res, 400, `${name} must be YYYY-MM-DD or YYYY-MM-DD HH:MM:SS`);
+      }
+    }
+    if (since !== undefined) {
       where.push("created_at >= ?");
-      params.push(String(req.query.since));
+      params.push(since.length === 10 ? `${since} 00:00:00` : since);
     }
-    if (req.query.until !== undefined) {
-      const until = String(req.query.until);
-      where.push("created_at <= ?");
-      params.push(
-        /^\d{4}-\d{2}-\d{2}$/.test(until) ? `${until} 23:59:59` : until,
-      );
+    if (until !== undefined) {
+      if (until.length === 10) {
+        where.push("created_at < ?");
+        params.push(`${addDays(until, 1)} 00:00:00`);
+      } else {
+        where.push("created_at <= ?");
+        params.push(until);
+      }
+    }
+    let order = "ORDER BY id";
+    let limitClause = "";
+    if (limit !== undefined) {
+      const n = Number(limit);
+      if (!/^\d+$/.test(String(limit)) || n < 1 || n > MAX_PAGE) {
+        return sendError(res, 400, `limit must be an integer from 1 to ${MAX_PAGE}`);
+      }
+      if (beforeId !== undefined) {
+        const before = parseId(beforeId);
+        if (!before) return sendError(res, 400, "before_id must be a positive integer");
+        where.push("id < ?");
+        params.push(before);
+      }
+      order = "ORDER BY id DESC";
+      limitClause = ` LIMIT ${n}`;
+    } else if (beforeId !== undefined) {
+      return sendError(res, 400, "before_id requires limit");
     }
     const rows = await db.all(
-      `SELECT ${SALE_COLS} FROM sales${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY id`,
+      `SELECT ${SALE_COLS} FROM sales${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ${order}${limitClause}`,
       params,
     );
     res.json(rows);
   });
 
   // --- daily summary (registered BEFORE /:id so /summary is never swallowed) ---
-  // DAY-BOUNDARY RULING (binds Task 8 + Task 13): the day is the UTC calendar
-  // date, i.e. the created_at TEXT prefix YYYY-MM-DD. created_at stamps are
-  // written in UTC ("YYYY-MM-DD HH:MM:SS" via Date.toISOString), so filtering
-  // `created_at LIKE 'date%'` selects exactly one UTC date. Valid because shop
-  // hours 2pm-10pm PHT = 06:00-14:00 UTC, always inside one UTC date; no
-  // overnight sales exist.
+  // DAY-BOUNDARY RULING: the day is the Manila business date, i.e. the
+  // created_at TEXT prefix YYYY-MM-DD. created_at stamps are Manila wall time
+  // (see server/dates.mjs), so [date 00:00:00, next date 00:00:00) selects
+  // exactly one business day.
   app.get("/api/sales/summary", async (req, res) => {
     const raw = req.query.date;
-    const date =
-      raw === undefined ? new Date().toISOString().slice(0, 10) : String(raw);
-    const dayStart = new Date(`${date}T00:00:00Z`);
-    if (
-      !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-      Number.isNaN(dayStart.getTime()) ||
-      dayStart.toISOString().slice(0, 10) !== date
-    ) {
+    const date = raw === undefined ? manilaToday() : String(raw);
+    if (!isValidDateString(date)) {
       return sendError(res, 400, "date must be YYYY-MM-DD");
     }
     const row = await db.get(
@@ -184,8 +244,8 @@ export function registerSalesRoutes(app, { db }) {
          COALESCE(SUM(CASE WHEN voided = 1 THEN 1 ELSE 0 END), 0)::int AS voided_count,
          COALESCE((SELECT last_seq FROM sale_days WHERE day = ?), 0)::int + 1 AS next_order_number
        FROM sales
-       WHERE created_at LIKE ?`,
-      [date, `${date}%`],
+       WHERE created_at >= ? AND created_at < ?`,
+      [date, `${date} 00:00:00`, `${addDays(date, 1)} 00:00:00`],
     );
     res.json({
       date,
@@ -207,22 +267,23 @@ export function registerSalesRoutes(app, { db }) {
   });
 
   // Hard-delete an unpaid sale. Paid sales are financially settled and stay
-  // in the ledger; deleting one is refused. Items go first inside the same
-  // transaction so a failure can never leave orphaned lines. The sale_days
-  // counter is intentionally left alone: order numbers never recycle.
+  // in the ledger; deleting one is refused. The paid check and the delete
+  // happen under one row lock, so a concurrent "mark paid" can never slip in
+  // between them. The sale_days counter is intentionally left alone: order
+  // numbers never recycle.
   app.delete("/api/sales/:id", async (req, res) => {
     const id = parseId(req.params.id);
-    const sale = id
-      ? await db.get("SELECT id, paid FROM sales WHERE id = ?", [id])
-      : undefined;
-    if (!sale) return sendError(res, 404, "sale not found");
-    if (sale.paid === 1) {
-      return sendError(res, 400, "cannot delete a paid sale");
-    }
-    await db.tx(async (tx) => {
+    if (!id) return sendError(res, 404, "sale not found");
+    const outcome = await db.tx(async (tx) => {
+      const sale = await tx.get("SELECT id, paid FROM sales WHERE id = ? FOR UPDATE", [id]);
+      if (!sale) return "missing";
+      if (sale.paid === 1) return "paid";
       await tx.run("DELETE FROM sale_items WHERE sale_id = ?", [id]);
       await tx.run("DELETE FROM sales WHERE id = ?", [id]);
+      return "deleted";
     });
+    if (outcome === "missing") return sendError(res, 404, "sale not found");
+    if (outcome === "paid") return sendError(res, 400, "cannot delete a paid sale");
     res.status(204).end();
   });
 
@@ -230,104 +291,104 @@ export function registerSalesRoutes(app, { db }) {
   // present. Unvoid (0) restores the sale to totals. paid 1 may also carry
   // received_cents (cash tender): stored with change_cents = received − total.
   // paid 0 clears both tender columns; paid 1 without received_cents (GCash)
-  // leaves them as-is.
+  // leaves them as-is. Read and write happen under one row lock.
   app.patch("/api/sales/:id", async (req, res) => {
     const id = parseId(req.params.id);
-    const current = id
-      ? await db.get(`SELECT ${SALE_COLS} FROM sales WHERE id = ?`, [id])
-      : undefined;
-    if (!current) return sendError(res, 404, "sale not found");
+    if (!id) return sendError(res, 404, "sale not found");
     const body = req.body ?? {};
-    const { voided = current.voided, paid = current.paid } = body;
     const receivedGiven = body.received_cents !== undefined;
     if (body.voided === undefined && body.paid === undefined && !receivedGiven) {
       return sendError(res, 400, "voided must be 0 or 1");
     }
-    if (voided !== 0 && voided !== 1) {
+    if (body.voided !== undefined && body.voided !== 0 && body.voided !== 1) {
       return sendError(res, 400, "voided must be 0 or 1");
     }
-    if (paid !== 0 && paid !== 1) {
+    if (body.paid !== undefined && body.paid !== 0 && body.paid !== 1) {
       return sendError(res, 400, "paid must be 0 or 1");
-    }
-    if (receivedGiven && paid !== 1) {
-      return sendError(res, 400, "received_cents requires paid");
     }
     if (receivedGiven && (!isInt(body.received_cents) || body.received_cents < 0)) {
       return sendError(res, 400, "received_cents must be a non-negative integer");
     }
-    if (receivedGiven && body.received_cents < current.total_cents) {
-      return sendError(res, 400, "received_cents must cover the total");
-    }
-    const received =
-      paid === 1 && receivedGiven
-        ? body.received_cents
-        : paid === 0
-          ? null
-          : current.received_cents;
-    const change =
-      paid === 1 && receivedGiven
-        ? body.received_cents - current.total_cents
-        : paid === 0
-          ? null
-          : current.change_cents;
-    await db.run(
-      "UPDATE sales SET voided = ?, paid = ?, received_cents = ?, change_cents = ? WHERE id = ?",
-      [voided, paid, received, change, id],
-    );
+    const outcome = await db.tx(async (tx) => {
+      const current = await tx.get(`SELECT ${SALE_COLS} FROM sales WHERE id = ? FOR UPDATE`, [id]);
+      if (!current) return { status: 404, error: "sale not found" };
+      const voided = body.voided ?? current.voided;
+      const paid = body.paid ?? current.paid;
+      if (receivedGiven && paid !== 1) {
+        return { status: 400, error: "received_cents requires paid" };
+      }
+      if (receivedGiven && body.received_cents < current.total_cents) {
+        return { status: 400, error: "received_cents must cover the total" };
+      }
+      const received =
+        paid === 1 && receivedGiven
+          ? body.received_cents
+          : paid === 0
+            ? null
+            : current.received_cents;
+      const change =
+        paid === 1 && receivedGiven
+          ? body.received_cents - current.total_cents
+          : paid === 0
+            ? null
+            : current.change_cents;
+      await tx.run(
+        "UPDATE sales SET voided = ?, paid = ?, received_cents = ?, change_cents = ? WHERE id = ?",
+        [voided, paid, received, change, id],
+      );
+      return { status: 200 };
+    });
+    if (outcome.error) return sendError(res, outcome.status, outcome.error);
     res.json(await saleWithItems(db, id));
   });
 
-  // Replace a sale's items, recomputing total_cents from ACTIVE prices with
-  // the same rules as POST (client totals ignored). Refused on voided sales:
-  // unvoid first. Shop practice is void + re-ring; this endpoint exists so
-  // corrections stay server-priced without deleting history.
+  // Replace a sale's items, recomputing total_cents server-side (client
+  // totals ignored; lines already on the sale keep their recorded price).
+  // Refused on voided sales: unvoid first. On a PAID cash sale the stored
+  // tender must still cover the new total, and change_cents is recomputed.
   app.put("/api/sales/:id/items", async (req, res) => {
     const id = parseId(req.params.id);
-    const current = id
-      ? await db.get(`SELECT ${SALE_COLS} FROM sales WHERE id = ?`, [id])
-      : undefined;
-    if (!current) return sendError(res, 404, "sale not found");
-    if (current.voided === 1) {
-      return sendError(res, 400, "unvoid sale before editing items");
-    }
+    if (!id) return sendError(res, 404, "sale not found");
     const { items, payment } = req.body ?? {};
-    // Payment may ride along on an unpaid edit (Done sends the current
-    // method). Paid sales are locked: switching method after settlement
-    // would desync received/change accounting, so only the same method
-    // passes. Omitting payment keeps the sale's stored method.
-    if (payment !== undefined) {
-      if (payment !== "cash" && payment !== "gcash") {
-        return sendError(res, 400, "payment must be 'cash' or 'gcash'");
-      }
-      if (current.paid === 1 && payment !== current.payment) {
-        return sendError(res, 400, "cannot change payment on a paid sale");
-      }
+    if (payment !== undefined && payment !== "cash" && payment !== "gcash") {
+      return sendError(res, 400, "payment must be 'cash' or 'gcash'");
     }
-    const nextPayment = payment === undefined ? current.payment : payment;
-    const resolved = await resolveItemLines(items);
-    if (resolved.error) {
-      return sendError(res, 400, resolved.error);
-    }
-    const lines = resolved.lines;
-    const total = lines.reduce(
-      (sum, line) => sum + line.unit_price_cents * line.qty,
-      0,
-    );
-    await db.tx(async (tx) => {
-      await tx.run("DELETE FROM sale_items WHERE sale_id = ?", [id]);
-      for (const line of lines) {
-        await tx.run(
-          `INSERT INTO sale_items
-             (sale_id, menu_item_id, qty, unit_price_cents, variant)
-           VALUES (?, ?, ?, ?, ?)`,
-          [id, line.menu_item_id, line.qty, line.unit_price_cents, line.variant],
-        );
+    const outcome = await db.tx(async (tx) => {
+      const current = await tx.get(`SELECT ${SALE_COLS} FROM sales WHERE id = ? FOR UPDATE`, [id]);
+      if (!current) return { status: 404, error: "sale not found" };
+      if (current.voided === 1) {
+        return { status: 400, error: "unvoid sale before editing items" };
       }
-      await tx.run(
-        "UPDATE sales SET total_cents = ?, payment = ? WHERE id = ?",
-        [total, nextPayment, id],
+      // Payment may ride along on an unpaid edit (Done sends the current
+      // method). Paid sales are locked to their settled method.
+      if (payment !== undefined && current.paid === 1 && payment !== current.payment) {
+        return { status: 400, error: "cannot change payment on a paid sale" };
+      }
+      const existing = await tx.all(
+        "SELECT menu_item_id, variant, unit_price_cents FROM sale_items WHERE sale_id = ?",
+        [id],
       );
+      const resolved = await resolveItemLines(tx, items, { existing });
+      if (resolved.error) return { status: 400, error: resolved.error };
+      let change = current.change_cents;
+      if (current.paid === 1 && current.received_cents !== null) {
+        if (current.received_cents < resolved.total) {
+          return {
+            status: 400,
+            error: "received_cents no longer covers the new total; mark unpaid and settle again",
+          };
+        }
+        change = current.received_cents - resolved.total;
+      }
+      await tx.run("DELETE FROM sale_items WHERE sale_id = ?", [id]);
+      await insertLines(tx, id, resolved.lines);
+      await tx.run(
+        "UPDATE sales SET total_cents = ?, payment = ?, change_cents = ? WHERE id = ?",
+        [resolved.total, payment ?? current.payment, change, id],
+      );
+      return { status: 200 };
     });
+    if (outcome.error) return sendError(res, outcome.status, outcome.error);
     res.json(await saleWithItems(db, id));
   });
 }

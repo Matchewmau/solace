@@ -5,6 +5,7 @@
  * lands on /login.
  */
 import { authFetch } from "../lib/auth";
+import { ApiError } from "../lib/http";
 
 export interface IncomeSlice {
   cash_cents: number;
@@ -95,7 +96,7 @@ async function requestJson<T>(url: string): Promise<T> {
     } catch {
       // Keep the default status message when the body is not JSON.
     }
-    throw new Error(message);
+    throw new ApiError(message, res.status);
   }
   return (await res.json()) as T;
 }

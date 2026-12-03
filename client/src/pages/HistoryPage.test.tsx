@@ -151,7 +151,10 @@ describe("HistoryPage table", () => {
 
   it("logged-out visits bounce to /login", async () => {
     setSessionState("unknown");
-    globalThis.fetch = vi.fn(async () => ok([])) as typeof fetch;
+    // Only an explicit {loggedIn:false} (or a 401) means logged out.
+    globalThis.fetch = vi.fn(async (url: unknown) =>
+      String(url) === "/api/auth/session" ? ok({ loggedIn: false }) : ok([]),
+    ) as typeof fetch;
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -317,5 +320,73 @@ describe("HistoryPage ordering and payment method", () => {
     renderHistory([row(1, 5000)]);
     await screen.findByRole("table");
     expect(screen.queryByRole("button", { name: "Status" })).toBeNull();
+  });
+});
+
+describe("HistoryPage server paging", () => {
+  /** `count` rows with descending ids starting at `topId`, newest first. */
+  function page(topId: number, count: number): SaleRow[] {
+    return Array.from({ length: count }, (_, i) => {
+      const id = topId - i;
+      return datedRow(id, `2026-0${1 + (id % 9)}-1${id % 10}`);
+    });
+  }
+
+  function renderPaged(pages: Map<string, SaleRow[]>, requested: URL[]) {
+    globalThis.fetch = vi.fn(async (url: unknown) => {
+      const u = String(url);
+      if (u.startsWith("/api/sales?")) {
+        const parsed = new URL(u, "http://localhost");
+        requested.push(parsed);
+        return ok(pages.get(parsed.searchParams.get("before_id") ?? "first") ?? []);
+      }
+      throw new Error(`unexpected fetch ${u}`);
+    }) as typeof fetch;
+    setSessionState("in");
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const router = createMemoryRouter(routes, { initialEntries: ["/history"] });
+    return render(
+      <QueryClientProvider client={client}>
+        <AuthProvider>
+          <RouterProvider router={router} />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  it("requests one bounded page and hides Load older when it was not full", async () => {
+    const requested: URL[] = [];
+    renderPaged(new Map([["first", page(30, 25)]]), requested);
+    await screen.findByRole("table");
+    expect(requested).toHaveLength(1);
+    expect(requested[0].searchParams.get("limit")).toBe("200");
+    expect(requested[0].searchParams.has("before_id")).toBe(false);
+    expect(requested[0].searchParams.get("until")).toMatch(/ 00:00:00$/);
+    expect(screen.queryByRole("button", { name: "Load older sales" })).toBeNull();
+  });
+
+  it("a full page offers Load older sales, which continues below the oldest id", async () => {
+    const requested: URL[] = [];
+    // Page 1: ids 1000..801 (200 rows, full). Page 2: ids 800..791.
+    renderPaged(
+      new Map([
+        ["first", page(1000, 200)],
+        ["801", page(800, 10)],
+      ]),
+      requested,
+    );
+    await screen.findByRole("table");
+    expect(screen.getByText("Showing 1–20 of 200")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "Load older sales" }));
+
+    await screen.findByText("Showing 1–20 of 210");
+    expect(requested).toHaveLength(2);
+    expect(requested[1].searchParams.get("before_id")).toBe("801");
+    expect(requested[1].searchParams.get("limit")).toBe("200");
+    // The second page came back short: nothing older to load.
+    expect(screen.queryByRole("button", { name: "Load older sales" })).toBeNull();
   });
 });

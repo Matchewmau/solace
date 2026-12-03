@@ -5,3 +5,6 @@ server/data
 *.db
 solace-export-*.json
 solace-backup-*.json
+export
+solace-snapshot*.json
+.superpowers

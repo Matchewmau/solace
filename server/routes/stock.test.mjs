@@ -278,8 +278,10 @@ describe("stock API", () => {
       const filtered = await ctx.api
         .get(`/api/stock_movements?stock_item_id=${itemA.id}`)
         .expect(200);
-      expect(filtered.body).toHaveLength(2);
-      expect(filtered.body.map((m) => m.delta)).toEqual([-2, 10]);
+      // The starting qty is journaled as an opening adjustment.
+      expect(filtered.body).toHaveLength(3);
+      expect(filtered.body.map((m) => m.delta)).toEqual([-2, 10, 100]);
+      expect(filtered.body[2]).toMatchObject({ reason: "adjustment", note: "Opening count" });
       for (const m of filtered.body) {
         expect(m.stock_item_id).toBe(itemA.id);
       }

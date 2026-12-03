@@ -1,3 +1,4 @@
+import { manilaToday } from "../dates.mjs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestContext } from "../test-harness.mjs";
 
@@ -355,7 +356,7 @@ describe("due alerts", () => {
       expect(res.body).toEqual({ error: "date must be YYYY-MM-DD" });
     }
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = manilaToday();
     const body = (await ctx.api.get("/api/due-alerts").expect(200)).body;
     expect(body).toEqual({ date: today, alerts: [] });
   });
