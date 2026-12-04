@@ -230,7 +230,7 @@ describe("FinancePage needs fixing", () => {
       expect(calls.find((c) => c.method === "PATCH")).toEqual({
         url: "/api/sales/20",
         method: "PATCH",
-        body: { paid: 1 },
+        body: { paid: 1, paid_on: "2026-10-16" },
       }),
     );
   });

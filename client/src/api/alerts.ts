@@ -19,6 +19,9 @@ export interface DueAlert {
   days_until: number;
   overdue: boolean;
   alert_days: number;
+  /** Cycles that have come due; amount_cents covers all of them. */
+  cycles?: number;
+  installment_cents?: number;
 }
 
 export interface DueAlertsResponse {

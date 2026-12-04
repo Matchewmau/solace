@@ -29,6 +29,13 @@ export interface Bill {
    * bill with a null stamp counts in no month ("Paid, date missing").
    */
   paid_at?: string | null;
+  /**
+   * Cycles that have come due on this unpaid occurrence (1 when not yet
+   * overdue, more when cycles were missed; 0 once paid). List endpoint only.
+   */
+  cycles_due?: number;
+  /** amount_cents x cycles_due: what is really owed now (0 once paid). */
+  total_due_cents?: number;
 }
 
 export interface Expense {
@@ -88,6 +95,13 @@ export interface Loan {
    * installment, never more than the balance.
    */
   amount_due_cents?: number;
+  /** Cycles that have come due (more than 1 when installments were missed). */
+  cycles_due?: number;
+  /**
+   * amount_due_cents plus one installment per later missed cycle, capped at
+   * the balance (0 once settled). List endpoint only.
+   */
+  total_due_cents?: number;
 }
 
 export interface BillInput {
@@ -370,6 +384,16 @@ export function postLoanPayment(
   );
 }
 
+/**
+ * Reverse (delete) a mistyped loan payment. The server restores the loan's
+ * balance, cycle progress and due date in one transaction and returns it.
+ */
+export function reverseLoanPayment(loanId: number, paymentId: number): Promise<Loan> {
+  return requestJson<Loan>(`/api/loans/${loanId}/payments/${paymentId}`, {
+    method: "DELETE",
+  });
+}
+
 export function postLoan(input: LoanInput): Promise<Loan> {
   return postJson<Loan>("/api/loans", input);
 }
@@ -383,4 +407,31 @@ export function patchLoan(
 
 export function deleteLoan(id: number): Promise<void> {
   return deleteJson(`/api/loans/${id}`);
+}
+
+/** Owner money: cash put into (top_up) or taken out of (withdrawal) the business. */
+export type OwnerEntryKind = "top_up" | "withdrawal";
+
+export interface OwnerEntry {
+  id: number;
+  kind: OwnerEntryKind;
+  amount_cents: number;
+  /** Manila business day (YYYY-MM-DD). */
+  date: string;
+  note: string;
+}
+
+export interface OwnerEntryInput {
+  kind: OwnerEntryKind;
+  amount_cents: number;
+  date: string;
+  note?: string;
+}
+
+export function postOwnerEntry(input: OwnerEntryInput): Promise<OwnerEntry> {
+  return postJson<OwnerEntry>("/api/owner-entries", input);
+}
+
+export function deleteOwnerEntry(id: number): Promise<void> {
+  return deleteJson(`/api/owner-entries/${id}`);
 }

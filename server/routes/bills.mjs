@@ -1,4 +1,5 @@
-import { isValidDateString, nextDueDate, nowStamp } from "../dates.mjs";
+import { isValidDateString, manilaToday, nextDueDate, nowStamp } from "../dates.mjs";
+import { billDue } from "../overdue.mjs";
 import { resolvePaidOn, restampPaidAt } from "../paid-on.mjs";
 import {
   TEXT_MAX,
@@ -122,7 +123,16 @@ export function registerBillsRoutes(app, { db }) {
       `SELECT ${BILL_COLS} FROM bills${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY paid ASC, due_date ASC, id ASC`,
       params,
     );
-    res.json(rows);
+    // Unpaid rows carry their missed cycles (see overdue.mjs): cycles_due
+    // and total_due_cents (amount x cycles). Paid rows owe nothing.
+    const today = manilaToday();
+    res.json(
+      rows.map((row) =>
+        row.paid === 1
+          ? { ...row, cycles_due: 0, total_due_cents: 0 }
+          : { ...row, ...billDue(row, today) },
+      ),
+    );
   });
 
   app.post("/api/bills", async (req, res) => {

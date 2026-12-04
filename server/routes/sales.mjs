@@ -1,6 +1,7 @@
 import { addDays, isValidDateString, manilaToday, nowStamp } from "../dates.mjs";
 import { INT_MAX, isId, isInt, parseId, sendError } from "../http.mjs";
 import { isConstraintViolation } from "../db/sql.mjs";
+import { resolvePaidOn, restampPaidAt } from "../paid-on.mjs";
 import { parseVariants } from "../variants.mjs";
 
 const MAX_LINES = 50;
@@ -12,7 +13,7 @@ const STAMP_RE = /^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?$/;
 export function registerSalesRoutes(app, { db }) {
   // --- sales ---
   const SALE_COLS =
-    "id, total_cents, payment, voided, paid, daily_seq, received_cents, change_cents, created_at";
+    "id, total_cents, payment, voided, paid, daily_seq, received_cents, change_cents, created_at, paid_at";
 
   async function saleWithItems(db, saleId) {
     const sale = await db.get(`SELECT ${SALE_COLS} FROM sales WHERE id = ?`, [
@@ -151,9 +152,9 @@ export function registerSalesRoutes(app, { db }) {
         );
         const sale = await tx.run(
           `insert into sales
-             (total_cents, payment, paid, daily_seq, created_at, client_key)
-           values (?, ?, ?, ?, ?, ?) returning id`,
-          [resolved.total, payment, paid, dayRow.last_seq, stamp, clientKey],
+             (total_cents, payment, paid, daily_seq, created_at, client_key, paid_at)
+           values (?, ?, ?, ?, ?, ?, ?) returning id`,
+          [resolved.total, payment, paid, dayRow.last_seq, stamp, clientKey, paid === 1 ? stamp : null],
         );
         await insertLines(tx, sale.lastInsertRowid, resolved.lines);
         return sale.lastInsertRowid;
@@ -292,6 +293,11 @@ export function registerSalesRoutes(app, { db }) {
   // received_cents (cash tender): stored with change_cents = received − total.
   // paid 0 clears both tender columns; paid 1 without received_cents (GCash)
   // leaves them as-is. Read and write happen under one row lock.
+  // PAID_AT RULING: paid_at is when the money came in. Becoming paid stamps
+  // it now, or noon of `paid_on` (YYYY-MM-DD, not before the day the sale
+  // was rung up, not after today) for a forgotten order collected late.
+  // Becoming unpaid clears it. Staying paid keeps it unless paid_on re-dates
+  // it. Finance money in counts a sale in the month of its paid_at.
   app.patch("/api/sales/:id", async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) return sendError(res, 404, "sale not found");
@@ -320,6 +326,34 @@ export function registerSalesRoutes(app, { db }) {
       if (receivedGiven && body.received_cents < current.total_cents) {
         return { status: 400, error: "received_cents must cover the total" };
       }
+      const paidOnGiven = body.paid_on !== undefined && body.paid_on !== null;
+      if (paidOnGiven && paid !== 1) {
+        return { status: 400, error: "paid_on needs paid = 1" };
+      }
+      if (
+        paidOnGiven &&
+        typeof body.paid_on === "string" &&
+        body.paid_on < current.created_at.slice(0, 10)
+      ) {
+        return { status: 400, error: "paid_on cannot be before the sale was rung up" };
+      }
+      let paidAt = null;
+      if (paid === 1) {
+        if (paidOnGiven) {
+          const resolved =
+            current.paid === 1
+              ? restampPaidAt(current.paid_at, body.paid_on)
+              : resolvePaidOn(body.paid_on);
+          if (resolved.error) return { status: 400, error: resolved.error };
+          paidAt = resolved.stamp;
+        } else if (current.paid === 1) {
+          paidAt = current.paid_at ?? current.created_at;
+        } else {
+          paidAt = nowStamp();
+        }
+        // Collected on the day it was rung up: never stamp it before the sale.
+        if (paidAt < current.created_at) paidAt = current.created_at;
+      }
       const received =
         paid === 1 && receivedGiven
           ? body.received_cents
@@ -333,8 +367,8 @@ export function registerSalesRoutes(app, { db }) {
             ? null
             : current.change_cents;
       await tx.run(
-        "UPDATE sales SET voided = ?, paid = ?, received_cents = ?, change_cents = ? WHERE id = ?",
-        [voided, paid, received, change, id],
+        "UPDATE sales SET voided = ?, paid = ?, received_cents = ?, change_cents = ?, paid_at = ? WHERE id = ?",
+        [voided, paid, received, change, paidAt, id],
       );
       return { status: 200 };
     });

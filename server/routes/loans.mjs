@@ -1,6 +1,13 @@
-import { isValidDateString, nextDateForDay } from "../dates.mjs";
+import {
+  addDays,
+  clampedDate,
+  isValidDateString,
+  manilaToday,
+  nextDateForDay,
+} from "../dates.mjs";
 import { TEXT_MAX, cleanText, isInt, parseId, sendError } from "../http.mjs";
 import { LOAN_AMOUNT_DUE_SQL, advanceCycles } from "../loan-math.mjs";
+import { loanDue } from "../overdue.mjs";
 import { resolvePaidOn } from "../paid-on.mjs";
 
 export function registerLoansRoutes(app, { db }) {
@@ -69,18 +76,32 @@ export function registerLoansRoutes(app, { db }) {
     return null;
   }
 
+  // Outstanding loans carry their missed cycles (see overdue.mjs):
+  // cycles_due and total_due_cents (rest of this cycle plus one installment
+  // per later missed cycle, capped at the balance). Settled loans owe nothing.
+  function withDue(rows) {
+    const today = manilaToday();
+    return rows.map((row) =>
+      row.balance_cents > 0
+        ? { ...row, ...loanDue(row, today) }
+        : { ...row, cycles_due: 0, total_due_cents: 0 },
+    );
+  }
+
   app.get("/api/loans", async (req, res) => {
     if (req.query.outstanding !== undefined) {
       if (req.query.outstanding !== "1") {
         return sendError(res, 400, "outstanding must be 1");
       }
       return res.json(
-        await db.all(
-          `SELECT ${LOAN_COLS} FROM loans WHERE balance_cents > 0 ORDER BY id`,
+        withDue(
+          await db.all(
+            `SELECT ${LOAN_COLS} FROM loans WHERE balance_cents > 0 ORDER BY id`,
+          ),
         ),
       );
     }
-    res.json(await db.all(`SELECT ${LOAN_COLS} FROM loans ORDER BY id`));
+    res.json(withDue(await db.all(`SELECT ${LOAN_COLS} FROM loans ORDER BY id`)));
   });
 
   app.post("/api/loans", async (req, res) => {
@@ -283,8 +304,10 @@ export function registerLoansRoutes(app, { db }) {
         }));
       }
       const info = await tx.run(
-        "INSERT INTO loan_payments (loan_id, amount_cents, paid_at) VALUES (?, ?, ?) returning id",
-        [id, amount_cents, paidOn.stamp],
+        // cycle_paid_before_cents lets a reversal of a payoff restore the
+        // cycle progress the payoff reset to 0.
+        "INSERT INTO loan_payments (loan_id, amount_cents, paid_at, cycle_paid_before_cents) VALUES (?, ?, ?, ?) returning id",
+        [id, amount_cents, paidOn.stamp, loan.cycle_paid_cents],
       );
       await tx.run(
         // Monthly series keep due_day as their anchor day of month; weekly
@@ -310,6 +333,89 @@ export function registerLoansRoutes(app, { db }) {
       due_date: outcome.dueDate,
       cycle_paid_cents: outcome.cyclePaid,
     });
+  });
+
+  // One cycle back from `date`: the inverse of nextDueDate. Monthly series
+  // re-anchor on dueDay (Mar 31 -> Feb 28 -> Jan 31); weekly step 7 days.
+  function previousDueDate(date, frequency, dueDay) {
+    if (frequency === "weekly") return addDays(date, -7);
+    const anchor = Number.isInteger(dueDay) ? dueDay : Number(date.slice(8, 10));
+    return clampedDate(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, anchor);
+  }
+
+  // REVERSAL RULING: reversing a payment deletes the mistyped loan_payments
+  // row and puts the loan back as if it had never been paid, all in ONE
+  // transaction under the loan's row lock (so it cannot interleave with a
+  // payment or an edit). The money comes off the month it was paid in.
+  // - balance_cents goes back up by the payment.
+  // - cycle_paid_cents goes back down by it. Each time that would go below
+  //   zero the payment had finished a cycle, so the due date steps back one
+  //   cycle and a full installment is added back (the exact inverse of the
+  //   forward advance, for the latest payment or any older one).
+  // - A settled loan (balance 0) had its cycle progress reset to 0 by the
+  //   payoff, without moving the due date. Its pre-payoff progress comes
+  //   from the payoff row's cycle_paid_before_cents (0 on older rows); the
+  //   payoff then counts like any payment, the reversed one comes off, and
+  //   the cycle state is normalized forward or back.
+  app.delete("/api/loans/:id/payments/:paymentId", async (req, res) => {
+    const id = parseId(req.params.id);
+    const paymentId = parseId(req.params.paymentId);
+    if (!id) return sendError(res, 404, "loan not found");
+    if (!paymentId) return sendError(res, 404, "payment not found");
+    const outcome = await db.tx(async (tx) => {
+      const loan = await tx.get(
+        "SELECT id, principal_cents, balance_cents, installment_cents, cycle_paid_cents, due_date, due_day, frequency, end_date FROM loans WHERE id = ? FOR UPDATE",
+        [id],
+      );
+      if (!loan) return { status: 404, error: "loan not found" };
+      const payment = await tx.get(
+        "SELECT id, amount_cents FROM loan_payments WHERE id = ? AND loan_id = ?",
+        [paymentId, id],
+      );
+      if (!payment) return { status: 404, error: "payment not found" };
+      const newBalance = loan.balance_cents + payment.amount_cents;
+      if (newBalance > loan.principal_cents) {
+        return { status: 400, error: "reversal would push the balance above the principal" };
+      }
+      let cyclePaid = loan.cycle_paid_cents;
+      if (loan.balance_cents === 0) {
+        const payoff = await tx.get(
+          "SELECT amount_cents, cycle_paid_before_cents FROM loan_payments WHERE loan_id = ? ORDER BY id DESC LIMIT 1",
+          [id],
+        );
+        cyclePaid = (payoff.cycle_paid_before_cents ?? 0) + payoff.amount_cents;
+      }
+      cyclePaid -= payment.amount_cents;
+      let dueDate = loan.due_date;
+      let guard = 0;
+      while (cyclePaid < 0 && guard < 1000) {
+        dueDate = previousDueDate(dueDate, loan.frequency, loan.due_day);
+        cyclePaid += loan.installment_cents;
+        guard += 1;
+      }
+      ({ dueDate, cyclePaid } = advanceCycles({
+        dueDate,
+        cyclePaid,
+        installment: loan.installment_cents,
+        frequency: loan.frequency,
+        dueDay: loan.due_day,
+        endDate: loan.end_date,
+      }));
+      await tx.run("DELETE FROM loan_payments WHERE id = ?", [paymentId]);
+      await tx.run(
+        "UPDATE loans SET balance_cents = ?, cycle_paid_cents = ?, due_date = ?, due_day = ? WHERE id = ?",
+        [
+          newBalance,
+          cyclePaid,
+          dueDate,
+          loan.frequency === "weekly" ? Number(dueDate.slice(8, 10)) : loan.due_day,
+          id,
+        ],
+      );
+      return { status: 200 };
+    });
+    if (outcome.error) return sendError(res, outcome.status, outcome.error);
+    res.json(await loanRow(db, id));
   });
 
   app.get("/api/loans/:id/payments", async (req, res) => {

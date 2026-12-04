@@ -105,7 +105,7 @@ describe("FinanceHistoryPage (own route)", () => {
         Array.from(row.querySelectorAll("td")).map((cell) =>
           cell.getAttribute("data-label"),
         ),
-      ).toEqual(["Amount", "Paid at"]);
+      ).toEqual(["Amount", "Paid at", "Actions"]);
     }
 
     // Both columns are sortable, so their headers are buttons.

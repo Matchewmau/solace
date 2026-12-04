@@ -43,7 +43,8 @@ await source.db.tx(async (tx) => {
   await tx.run(
     "insert into loans (lender, principal_cents, balance_cents, installment_cents, due_date, due_day, frequency, end_date, alert_days) values ('Bank', 100000, 90000, 10000, '2026-12-01', 1, 'monthly', '2027-10-01', 3)",
   );
-  await tx.run("insert into loan_payments (loan_id, amount_cents, paid_at) values (1, 10000, '2026-11-01 11:00:00')");
+  await tx.run("insert into loan_payments (loan_id, amount_cents, paid_at, cycle_paid_before_cents) values (1, 10000, '2026-11-01 11:00:00', 0)");
+  await tx.run("insert into owner_entries (kind, amount_cents, date, note) values ('top_up', 50000, '2026-11-02', 'float')");
   await tx.run("insert into salaries (name, amount_cents, note, paid_at) values ('Ana', 40000, '', '2026-11-30 18:00:00')");
 });
 
@@ -86,6 +87,27 @@ describe("snapshot round trip", () => {
       "insert into categories (name, sort) values ('New', 9) returning id",
     );
     expect(next.lastInsertRowid).toBe(3);
+  });
+
+  it("imports a pre-0004 snapshot: no owner_entries, sales.paid_at or payment cycle snapshot", async () => {
+    const snapshot = await exportPostgres(source.db);
+    const legacy = structuredClone(snapshot);
+    delete legacy.tables.owner_entries;
+    delete legacy.totals.owner_entries_total_cents;
+    for (const row of legacy.tables.sales.rows) delete row.paid_at;
+    for (const row of legacy.tables.loan_payments.rows) delete row.cycle_paid_before_cents;
+    validateSnapshot(legacy);
+    const report = await importSnapshot(target.db, legacy);
+    expect(report.counts.owner_entries).toBe(0);
+    // Paid sales get paid_at = created_at, as migration 0004 backfills.
+    const sales = await target.db.all("select paid, created_at, paid_at from sales order by id");
+    expect(sales).toEqual([
+      { paid: 1, created_at: "2026-11-10 14:00:00", paid_at: "2026-11-10 14:00:00" },
+      { paid: 0, created_at: "2026-11-10 15:00:00", paid_at: null },
+    ]);
+    expect(await target.db.get("select cycle_paid_before_cents from loan_payments")).toEqual({
+      cycle_paid_before_cents: null,
+    });
   });
 
   it("converts a UTC-basis snapshot (LAN export / pre-0003 backup) to Manila time", async () => {

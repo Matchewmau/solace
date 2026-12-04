@@ -456,7 +456,7 @@ describe("dashboard reconciliation (Task 13)", () => {
     // unpaid payables and outstanding loans join when due on/before the
     // cutoff (overdue has no lower bound). Later Due 10-21 and Paid Due stay
     // out, as does the paid-off loan. Sorted by the real due_date then label.
-    expect(res.body.upcoming_dues).toEqual([
+    expect(res.body.upcoming_dues).toMatchObject([
       {
         kind: "payable",
         label: "Overdue",

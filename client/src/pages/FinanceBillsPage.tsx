@@ -554,6 +554,13 @@ export default function FinanceBillsPage() {
                       </td>
                       <td data-label="Amount" className={CELL_AMOUNT}>
                         {formatPeso(bill.amount_cents)}
+                        {bill.paid === 0 && (bill.cycles_due ?? 1) > 1 ? (
+                          <span className="block text-xs font-semibold text-danger">
+                            {`${bill.cycles_due} cycles owed, ${formatPeso(
+                              bill.total_due_cents ?? bill.amount_cents * (bill.cycles_due ?? 1),
+                            )}`}
+                          </span>
+                        ) : null}
                       </td>
                       <td data-label="Due date" className={CELL_META}>
                         <span className="lg:hidden">Due </span>

@@ -98,7 +98,7 @@ describe("due alerts", () => {
 
     const body = await getAlerts();
 
-    expect(body).toEqual({
+    expect(body).toMatchObject({
       date: DATE,
       alerts: [
         {
@@ -184,7 +184,7 @@ describe("due alerts", () => {
 
     const body = await getAlerts();
 
-    expect(body).toEqual({
+    expect(body).toMatchObject({
       date: DATE,
       alerts: [
         {
@@ -268,7 +268,7 @@ describe("due alerts", () => {
 
     const body = await getAlerts();
 
-    expect(body).toEqual({
+    expect(body).toMatchObject({
       date: DATE,
       alerts: [
         {

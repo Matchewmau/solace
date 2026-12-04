@@ -1,4 +1,4 @@
-import { OPTIONAL_COLUMNS, STAMP_COLUMNS, TABLES } from "./tables.mjs";
+import { OPTIONAL_COLUMNS, OPTIONAL_TABLES, STAMP_COLUMNS, TABLES } from "./tables.mjs";
 
 export const SNAPSHOT_FORMAT = "solace-snapshot";
 export const SNAPSHOT_VERSION = 1;
@@ -21,6 +21,7 @@ export function computeTotals(tables) {
     loans_balance_cents: sum("loans", "balance_cents"),
     loan_payments_total_cents: sum("loan_payments", "amount_cents"),
     salaries_total_cents: sum("salaries", "amount_cents"),
+    owner_entries_total_cents: sum("owner_entries", "amount_cents"),
   };
 }
 
@@ -37,7 +38,8 @@ export const TOTALS_SQL = `select
   (select coalesce(sum(amount_cents), 0) from payables)::bigint as payables_total_cents,
   (select coalesce(sum(balance_cents), 0) from loans)::bigint as loans_balance_cents,
   (select coalesce(sum(amount_cents), 0) from loan_payments)::bigint as loan_payments_total_cents,
-  (select coalesce(sum(amount_cents), 0) from salaries)::bigint as salaries_total_cents`;
+  (select coalesce(sum(amount_cents), 0) from salaries)::bigint as salaries_total_cents,
+  (select coalesce(sum(amount_cents), 0) from owner_entries)::bigint as owner_entries_total_cents`;
 
 // timeBasis: "manila" for Postgres exports (post-0003); "utc" for the LAN
 // SQLite database, whose stamps are UTC. Importers convert "utc" on the way in.
@@ -71,6 +73,7 @@ export function validateSnapshot(snapshot) {
   }
   for (const table of TABLES) {
     const entry = snapshot.tables?.[table.name];
+    if (entry === undefined && OPTIONAL_TABLES.includes(table.name)) continue;
     if (!entry || !Array.isArray(entry.rows)) {
       throw new Error(`snapshot is missing table: ${table.name}`);
     }
@@ -137,6 +140,17 @@ export function normalizeSnapshot(snapshot) {
   }
   for (const row of tables.loans.rows) {
     if (row.cycle_paid_cents === undefined) row.cycle_paid_cents = 0;
+  }
+  // Before migration 0004: paid sales were paid when rung up (the same
+  // backfill the migration does), and payments carried no cycle snapshot.
+  for (const row of tables.sales.rows) {
+    if (row.paid_at === undefined) row.paid_at = Number(row.paid) === 1 ? row.created_at : null;
+  }
+  for (const row of tables.loan_payments.rows) {
+    if (row.cycle_paid_before_cents === undefined) row.cycle_paid_before_cents = null;
+  }
+  for (const name of OPTIONAL_TABLES) {
+    if (tables[name] === undefined) tables[name] = { count: 0, rows: [] };
   }
   return { ...snapshot, tables, time_basis: "manila", converted_from_utc: convertedFromUtc };
 }

@@ -8,6 +8,7 @@ import {
 } from "../api/alerts";
 import { manilaToday } from "../lib/dates";
 import { formatPeso } from "../lib/formatPeso";
+import { missedCyclesText } from "../lib/cycles";
 import { BellIcon } from "./icons";
 
 /**
@@ -292,6 +293,11 @@ export default function DueAlerts({
                       <span className="font-semibold text-ink">
                         {formatPeso(alert.amount_cents)}
                       </span>
+                      {missedCyclesText(alert.cycles, alert.installment_cents) ? (
+                        <span className="text-muted">
+                          {missedCyclesText(alert.cycles, alert.installment_cents)}
+                        </span>
+                      ) : null}
                       <span
                         className={`font-semibold ${
                           alert.overdue

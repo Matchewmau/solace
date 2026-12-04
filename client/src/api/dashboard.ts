@@ -23,6 +23,12 @@ export interface UpcomingDue {
   overdue?: boolean;
   /** Calendar days from the resolved date (0 = today, negative = overdue). */
   days_until: number;
+  /**
+   * Cycles that have come due. amount_cents is installment_cents x cycles
+   * (loans: the rest of this cycle plus each missed installment).
+   */
+  cycles?: number;
+  installment_cents?: number;
 }
 
 export interface MoneyOutByKind {

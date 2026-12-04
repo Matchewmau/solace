@@ -1,4 +1,5 @@
 import { LOAN_AMOUNT_DUE_SQL } from "../loan-math.mjs";
+import { billDue, loanDue } from "../overdue.mjs";
 import { isValidDateString, manilaToday } from "../dates.mjs";
 import { sendError } from "../http.mjs";
 
@@ -14,16 +15,20 @@ export function registerDueAlertsRoutes(app, { db }) {
     const alerts = [];
 
     for (const bill of await db.all(
-      "SELECT id, name, amount_cents, due_date, alert_days FROM bills WHERE paid = 0",
+      "SELECT id, name, amount_cents, due_date, due_day, frequency, end_date, alert_days FROM bills WHERE paid = 0",
     )) {
       const days_until = daysUntil(bill.due_date);
       if (days_until <= bill.alert_days || days_until < 0) {
+        const due = billDue(bill, date);
         alerts.push({
           key: `bill:${bill.id}:${bill.due_date}`,
           kind: "bill",
           id: bill.id,
           label: bill.name,
-          amount_cents: bill.amount_cents,
+          // Every cycle that has come due (missed cycles, overdue.mjs).
+          amount_cents: due.total_due_cents,
+          cycles: due.cycles_due,
+          installment_cents: bill.amount_cents,
           due_date: bill.due_date,
           days_until,
           overdue: days_until < 0,
@@ -33,17 +38,21 @@ export function registerDueAlertsRoutes(app, { db }) {
     }
 
     for (const loan of await db.all(
-      `SELECT id, lender, ${LOAN_AMOUNT_DUE_SQL} AS amount_due_cents, due_date, alert_days FROM loans WHERE balance_cents > 0`,
+      `SELECT id, lender, ${LOAN_AMOUNT_DUE_SQL} AS amount_due_cents, balance_cents, installment_cents, due_date, due_day, frequency, end_date, alert_days FROM loans WHERE balance_cents > 0`,
     )) {
       const days_until = daysUntil(loan.due_date);
       if (days_until <= loan.alert_days || days_until < 0) {
+        const due = loanDue(loan, date);
         alerts.push({
           key: `loan:${loan.id}:${loan.due_date}`,
           kind: "loan",
           id: loan.id,
           label: loan.lender,
-          // Still owed this cycle (net of partial payments, capped at balance).
-          amount_cents: loan.amount_due_cents,
+          // Rest of this cycle plus each later missed installment (net of
+          // partial payments, capped at balance).
+          amount_cents: due.total_due_cents,
+          cycles: due.cycles_due,
+          installment_cents: loan.installment_cents,
           due_date: loan.due_date,
           days_until,
           overdue: days_until < 0,
@@ -63,6 +72,8 @@ export function registerDueAlertsRoutes(app, { db }) {
           id: payable.id,
           label: payable.label,
           amount_cents: payable.amount_cents,
+          cycles: 1,
+          installment_cents: payable.amount_cents,
           due_date: payable.due_date,
           days_until,
           overdue: days_until < 0,

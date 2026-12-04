@@ -1,8 +1,15 @@
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { fetchLoanPayments, type LoanPayment } from "../api/finance";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  fetchLoans,
+  fetchLoanPayments,
+  reverseLoanPayment,
+  type LoanPayment,
+} from "../api/finance";
 import { formatPeso } from "../lib/formatPeso";
+import { reversalMessage } from "../lib/loanReversal";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import {
   BODY_CELL,
   BODY_ROW,
@@ -100,11 +107,35 @@ export default function FinanceHistoryPage() {
   const raw = params.get("loan");
   const loanId = raw !== null && /^\d+$/.test(raw) ? Number(raw) : null;
   const [sort, setSort] = useState<SortState | null>(null);
+  const [reversing, setReversing] = useState<LoanPayment | null>(null);
+  const [reverseError, setReverseError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
 
   const paymentsQuery = useQuery({
     queryKey: ["loan-payments", loanId],
     queryFn: () => fetchLoanPayments(loanId as number),
     enabled: loanId !== null,
+  });
+  // Current balance for the confirm copy ("goes back to ..."); optional.
+  const loansQuery = useQuery({ queryKey: ["loans"], queryFn: () => fetchLoans() });
+  const loan = loansQuery.data?.find((row) => row.id === loanId) ?? null;
+
+  const reverseMutation = useMutation({
+    mutationFn: (paymentId: number) => reverseLoanPayment(loanId as number, paymentId),
+    onSuccess: () => {
+      setReverseError(null);
+      setReversing(null);
+      for (const key of ["loan-payments", "loans", "dashboard", "due-alerts", "finance-month"]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    },
+    onError: (error) => {
+      setReverseError(
+        error instanceof Error && error.message !== ""
+          ? error.message
+          : "Could not reverse that payment.",
+      );
+    },
   });
 
   function toggleSort(key: SortKey) {
@@ -195,13 +226,16 @@ export default function FinanceHistoryPage() {
                     sort={sort}
                     onSort={toggleSort}
                   />
+                  <th scope="col" className={HEAD_CELL}>
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
               </thead>
               <tbody className="max-md:block">
                 {sortedPayments.length === 0 ? (
                   <tr className="max-md:block">
                     <td
-                      colSpan={2}
+                      colSpan={3}
                       className="py-8 text-center text-sm text-muted max-md:block"
                     >
                       No payments yet.
@@ -222,6 +256,19 @@ export default function FinanceHistoryPage() {
                       >
                         {payment.paid_at}
                       </td>
+                      <td data-label="Actions" className={`${CELL} text-right max-md:order-3`}>
+                        <Button
+                          variant="ghost"
+                          className="px-3"
+                          ariaLabel={`Reverse ${formatPeso(payment.amount_cents)} payment from ${payment.paid_at.slice(0, 10)}`}
+                          onClick={() => {
+                            setReverseError(null);
+                            setReversing(payment);
+                          }}
+                        >
+                          Reverse
+                        </Button>
+                      </td>
                     </tr>
                   ))
                 )}
@@ -230,6 +277,20 @@ export default function FinanceHistoryPage() {
           </div>
         )}
       </PageFrame>
+      {reversing !== null ? (
+        <ConfirmDialog
+          open
+          title="Reverse this payment?"
+          message={reversalMessage(loan, reversing)}
+          confirmLabel="Reverse payment"
+          pending={reverseMutation.isPending}
+          error={reverseError}
+          onCancel={() => {
+            if (!reverseMutation.isPending) setReversing(null);
+          }}
+          onConfirm={() => reverseMutation.mutate(reversing.id)}
+        />
+      ) : null}
     </main>
   );
 }

@@ -54,6 +54,18 @@ export interface MissingPaidDate {
   due_date: string;
 }
 
+import type { OwnerEntry } from "./finance";
+
+/** Owner top-ups and withdrawals: never money in, money out or net. */
+export interface FinanceOwnerMoney {
+  top_ups_cents: number;
+  withdrawals_cents: number;
+  /** top_ups_cents - withdrawals_cents. */
+  net_cents: number;
+  count: number;
+  entries: OwnerEntry[];
+}
+
 export interface FinanceMonth {
   month: string;
   date: string;
@@ -66,6 +78,8 @@ export interface FinanceMonth {
   money_in: FinanceMoneyIn;
   money_out: { total_cents: number; by_kind: FinanceMoneyOutByKind };
   net_cents: number;
+  /** Owner money for the month; optional for older servers. */
+  owner?: FinanceOwnerMoney;
   /** Previous month; cut at the same day while `month` is running. */
   compare: {
     month: string;

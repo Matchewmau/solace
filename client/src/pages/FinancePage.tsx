@@ -8,12 +8,20 @@ import {
   type MissingPaidDate,
   type UncollectedSale,
 } from "../api/financeMonth";
+import {
+  deleteOwnerEntry,
+  postOwnerEntry,
+  type OwnerEntry,
+  type OwnerEntryKind,
+} from "../api/finance";
 import { patchSalePaid, patchSaleVoid } from "../api/sales";
 import { formatPeso } from "../lib/formatPeso";
+import { missedCyclesText } from "../lib/cycles";
 import { useBusinessDay } from "../lib/dates";
 import { Bars } from "../components/charts";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { Dialog } from "../components/Dialog";
+import { Dialog, DialogActions } from "../components/Dialog";
+import { Field } from "../components/Field";
 import { Badge, Box, Button, PageFrame, PageHeader } from "../components/ui";
 import { Reveal, StaggerGroup, StaggerSection } from "../components/motion";
 
@@ -230,7 +238,211 @@ function StatementLine({
   );
 }
 
-function Statement({ data }: { data: FinanceMonth }) {
+/**
+ * Owner money: separate statement block under Net. Top-ups and withdrawals
+ * move cash but are not sales or spending, so they never touch net.
+ */
+function OwnerLines({ data, onManage }: { data: FinanceMonth; onManage: () => void }) {
+  const owner = data.owner;
+  return (
+    <section
+      aria-label="Owner money"
+      className="mt-4 border-t border-dashed border-ink/20 pt-3"
+    >
+      <dl className="flex flex-col gap-2">
+        <StatementLine
+          label="Owner money"
+          value={formatPeso(owner?.net_cents ?? 0)}
+          note="Top-ups and withdrawals. Not sales or spending, so not in net."
+        />
+        {owner && owner.top_ups_cents > 0 ? (
+          <StatementLine sub label="Top-ups" value={formatPeso(owner.top_ups_cents)} />
+        ) : null}
+        {owner && owner.withdrawals_cents > 0 ? (
+          <StatementLine sub label="Withdrawals" value={formatPeso(-owner.withdrawals_cents)} />
+        ) : null}
+      </dl>
+      <div className="-ml-2 mt-1">
+        <button type="button" onClick={onManage} className={PANEL_LINK}>
+          {owner && owner.count > 0 ? "View owner money" : "Record owner money"}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+const OWNER_KIND_LABEL: Record<OwnerEntryKind, string> = {
+  top_up: "Top-up",
+  withdrawal: "Withdrawal",
+};
+
+/** List the month's owner entries (with delete) and record a new one. */
+function OwnerMoneyDialog({
+  open,
+  month,
+  entries,
+  today,
+  onClose,
+  onChanged,
+}: {
+  open: boolean;
+  month: string;
+  entries: OwnerEntry[];
+  today: string;
+  onClose: () => void;
+  onChanged: () => Promise<void>;
+}) {
+  const monthEnd = shiftMonth(month, 1) + "-01";
+  const defaultDate = today.slice(0, 7) === month ? today : prevDay(monthEnd);
+  const [kind, setKind] = useState<OwnerEntryKind>("top_up");
+  const [amount, setAmount] = useState("");
+  const [date, setDate] = useState(defaultDate);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    const amount_cents = Math.round(Number(amount) * 100);
+    if (!Number.isInteger(amount_cents) || amount_cents <= 0) {
+      setError("Enter an amount above zero.");
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today) {
+      setError("Date must be today or an earlier day.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await postOwnerEntry({ kind, amount_cents, date, note });
+      setAmount("");
+      setNote("");
+      await onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save that entry.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (id: number) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteOwnerEntry(id);
+      await onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete that entry.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onClose={onClose} title={`Owner money, ${monthLabel(month)}`}>
+      <p className="text-sm text-muted">
+        Cash you put into the business or take out of it. It is never counted as a sale or an
+        expense.
+      </p>
+      {entries.length > 0 ? (
+        <ul aria-label="Owner entries" className="mt-3 divide-y divide-line">
+          {entries.map((entry) => (
+            <li key={entry.id} className="flex items-center justify-between gap-3 py-2.5">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">
+                  {OWNER_KIND_LABEL[entry.kind]},{" "}
+                  {formatPeso(entry.kind === "withdrawal" ? -entry.amount_cents : entry.amount_cents)}
+                </p>
+                <p className="text-xs text-muted">
+                  {shortDate(entry.date)}
+                  {entry.note ? `, ${entry.note}` : ""}
+                </p>
+              </div>
+              <Button
+                variant="ghost"
+                className="px-3"
+                disabled={busy}
+                ariaLabel={`Delete ${OWNER_KIND_LABEL[entry.kind].toLowerCase()} of ${formatPeso(entry.amount_cents)} on ${shortDate(entry.date)}`}
+                onClick={() => void remove(entry.id)}
+              >
+                Delete
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <form
+        aria-label="Owner money form"
+        className="mt-4 flex flex-col gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        <Field label="Type">
+          <select
+            className="field"
+            value={kind}
+            onChange={(event) => setKind(event.target.value as OwnerEntryKind)}
+          >
+            <option value="top_up">Top-up (money in from the owner)</option>
+            <option value="withdrawal">Withdrawal (money out to the owner)</option>
+          </select>
+        </Field>
+        <Field label="Amount (₱)">
+          <input
+            className="field"
+            type="number"
+            min="0"
+            step="0.01"
+            required
+            value={amount}
+            onChange={(event) => setAmount(event.target.value)}
+            aria-label="Owner money amount in pesos"
+          />
+        </Field>
+        <Field label="Date">
+          <input
+            className="field"
+            type="date"
+            required
+            max={today}
+            value={date}
+            onChange={(event) => setDate(event.target.value)}
+          />
+        </Field>
+        <Field label="Note" hint="Optional">
+          <input
+            className="field"
+            type="text"
+            maxLength={280}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+          />
+        </Field>
+        {error ? (
+          <p role="alert" className="text-sm text-danger">
+            {error}
+          </p>
+        ) : null}
+        <DialogActions>
+          <Button onClick={onClose}>Close</Button>
+          <Button type="submit" variant="primary" disabled={busy} loading={busy}>
+            Save
+          </Button>
+        </DialogActions>
+      </form>
+    </Dialog>
+  );
+}
+
+function prevDay(date: string): string {
+  const day = new Date(`${date}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - 1);
+  return day.toISOString().slice(0, 10);
+}
+
+function Statement({ data, onOwner }: { data: FinanceMonth; onOwner: () => void }) {
   const kinds = MONEY_OUT_KINDS.filter((kind) => data.money_out.by_kind[kind.key] > 0);
   const netTone = data.net_cents >= 0 ? "text-ok" : "text-danger";
   return (
@@ -291,6 +503,7 @@ function Statement({ data }: { data: FinanceMonth }) {
             minus everything paid out, by the day it was paid.
           </p>
         </div>
+        <OwnerLines data={data} onManage={onOwner} />
       </div>
     </section>
   );
@@ -745,6 +958,11 @@ function DueRow({ due }: { due: UpcomingDue }) {
             {due.overdue ? "Was due " : "Due "}
             {due.due.length === 10 ? shortDate(due.due) : due.due}
           </span>
+          {missedCyclesText(due.cycles, due.installment_cents) ? (
+            <span className="font-semibold text-danger">
+              {missedCyclesText(due.cycles, due.installment_cents)}
+            </span>
+          ) : null}
         </div>
       </div>
       <p className="figure shrink-0 text-base">{formatPeso(due.amount_cents)}</p>
@@ -776,6 +994,7 @@ export default function FinancePage() {
   const queryClient = useQueryClient();
 
   const [duesOpen, setDuesOpen] = useState(false);
+  const [ownerOpen, setOwnerOpen] = useState(false);
   const [pending, setPending] = useState<SaleAction | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -803,7 +1022,9 @@ export default function FinancePage() {
     setActionBusy(true);
     setActionError(null);
     try {
-      if (pending.action === "collect") await patchSalePaid(pending.sale.id, 1);
+      // A forgotten order: the money came in the day it was rung up.
+      if (pending.action === "collect")
+        await patchSalePaid(pending.sale.id, 1, undefined, pending.sale.created_at.slice(0, 10));
       else await patchSaleVoid(pending.sale.id, 1);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["finance-month"] }),
@@ -858,7 +1079,7 @@ export default function FinancePage() {
                   monthQuery.isPlaceholderData ? "opacity-60" : ""
                 }`}
               >
-                <Statement data={data} />
+                <Statement data={data} onOwner={() => setOwnerOpen(true)} />
                 <div className="flex flex-col gap-4">
                   <Compare data={data} />
                   <KeyFigures data={data} />
@@ -998,6 +1219,16 @@ export default function FinancePage() {
           ))}
         </ul>
       </Dialog>
+      {ownerOpen && data ? (
+        <OwnerMoneyDialog
+          open
+          month={data.month}
+          entries={data.owner?.entries ?? []}
+          today={today}
+          onClose={() => setOwnerOpen(false)}
+          onChanged={() => queryClient.invalidateQueries({ queryKey: ["finance-month"] })}
+        />
+      ) : null}
       <ConfirmDialog
         open={pending !== null}
         title={

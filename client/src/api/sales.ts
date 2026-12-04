@@ -41,6 +41,8 @@ export interface Sale {
   received_cents?: number | null;
   change_cents?: number | null;
   created_at: string;
+  /** When the money came in (Manila wall time); null while unpaid. */
+  paid_at?: string | null;
   items: SaleItem[];
 }
 
@@ -59,6 +61,8 @@ export interface SaleRow {
   received_cents?: number | null;
   change_cents?: number | null;
   created_at: string;
+  /** When the money came in (Manila wall time); null while unpaid. */
+  paid_at?: string | null;
 }
 
 export interface SaleSummary {
@@ -145,9 +149,12 @@ export function patchSalePaid(
   id: number,
   paid: 0 | 1,
   receivedCents?: number,
+  paidOn?: string,
 ): Promise<Sale> {
-  const body: { paid: 0 | 1; received_cents?: number } = { paid };
+  const body: { paid: 0 | 1; received_cents?: number; paid_on?: string } = { paid };
   if (receivedCents !== undefined) body.received_cents = receivedCents;
+  // Day the money came in (YYYY-MM-DD); omitted means now.
+  if (paidOn !== undefined) body.paid_on = paidOn;
   return requestJson<Sale>(`/api/sales/${id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },

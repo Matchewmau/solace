@@ -3,16 +3,20 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   deleteLoan,
+  fetchLoanPayments,
   fetchLoans,
   formatMonth,
   patchLoan,
   postLoan,
   postLoanPayment,
+  reverseLoanPayment,
   manilaToday,
   type Loan,
   type LoanInput,
+  type LoanPayment,
 } from "../api/finance";
 import { formatPeso } from "../lib/formatPeso";
+import { reversalMessage } from "../lib/loanReversal";
 import { Reveal } from "../components/motion";
 import {
   BODY_CELL,
@@ -316,10 +320,13 @@ function LoanDialog({
  * Never more than the balance.
  */
 function suggestedPaymentCents(loan: Loan): number {
+  // Missed cycles: suggest everything that has come due, not just one cycle.
   const due =
-    typeof loan.amount_due_cents === "number" && loan.amount_due_cents > 0
-      ? loan.amount_due_cents
-      : loan.installment_cents;
+    (loan.cycles_due ?? 1) > 1 && typeof loan.total_due_cents === "number"
+      ? loan.total_due_cents
+      : typeof loan.amount_due_cents === "number" && loan.amount_due_cents > 0
+        ? loan.amount_due_cents
+        : loan.installment_cents;
   return Math.max(0, Math.min(due, loan.balance_cents));
 }
 
@@ -330,7 +337,11 @@ function paymentHint(loan: Loan): string {
     cyclePaid > 0
       ? ` ${formatPeso(cyclePaid)} of ${formatPeso(loan.installment_cents)} paid so far.`
       : "";
-  return `Still owed this cycle.${progress} Balance ${formatPeso(loan.balance_cents)}.`;
+  const owed =
+    (loan.cycles_due ?? 1) > 1
+      ? `Owed for ${loan.cycles_due} cycles that have come due.`
+      : "Still owed this cycle.";
+  return `${owed}${progress} Balance ${formatPeso(loan.balance_cents)}.`;
 }
 
 /**
@@ -353,6 +364,9 @@ export default function FinanceLoansPage() {
   const [payingLoan, setPayingLoan] = useState<Loan | null>(null);
   const [payError, setPayError] = useState<string | null>(null);
   const [payPaidOn, setPayPaidOn] = useState(() => manilaToday());
+  const [reversing, setReversing] = useState<{ loan: Loan; payment: LoanPayment } | null>(null);
+  const [reverseError, setReverseError] = useState<string | null>(null);
+  const [undoLoadingId, setUndoLoadingId] = useState<number | null>(null);
 
   const loansQuery = useQuery({
     queryKey: ["loans"],
@@ -440,6 +454,49 @@ export default function FinanceLoansPage() {
       );
     },
   });
+
+  const reverseMutation = useMutation({
+    mutationFn: ({ loanId, paymentId }: { loanId: number; paymentId: number }) =>
+      reverseLoanPayment(loanId, paymentId),
+    onSuccess: (_data, variables) => {
+      setReverseError(null);
+      setReversing(null);
+      invalidateFinanceQueries();
+      void queryClient.invalidateQueries({ queryKey: ["finance-month"] });
+      void queryClient.invalidateQueries({
+        queryKey: ["loan-payments", variables.loanId],
+      });
+    },
+    onError: (error) => {
+      setReverseError(
+        error instanceof Error && error.message !== ""
+          ? error.message
+          : "Could not reverse that payment.",
+      );
+    },
+  });
+
+  // "Undo last payment": load the loan's payments and confirm the most
+  // recently recorded one (highest id; paid_on may backdate it).
+  async function startUndo(loan: Loan) {
+    setReverseError(null);
+    setUndoLoadingId(loan.id);
+    try {
+      const payments = await queryClient.fetchQuery({
+        queryKey: ["loan-payments", loan.id],
+        queryFn: () => fetchLoanPayments(loan.id),
+      });
+      const last = payments.reduce<LoanPayment | null>(
+        (latest, payment) => (latest === null || payment.id > latest.id ? payment : latest),
+        null,
+      );
+      if (last !== null) setReversing({ loan, payment: last });
+    } catch {
+      // The loans list stays usable; the History page can retry.
+    } finally {
+      setUndoLoadingId(null);
+    }
+  }
 
   const loans = loansQuery.data ?? [];
   const today = manilaToday();
@@ -542,6 +599,11 @@ export default function FinanceLoansPage() {
                       <td data-label="Next due" className={CELL_META}>
                         <span className="lg:hidden">Next due </span>
                         <span>{loan.due_date}</span>
+                        {loan.balance_cents > 0 && (loan.cycles_due ?? 1) > 1 ? (
+                          <span className="block text-xs font-semibold text-danger">
+                            {`${loan.cycles_due} cycles owed, ${formatPeso(loan.total_due_cents ?? 0)}`}
+                          </span>
+                        ) : null}
                       </td>
                       <td data-label="Repeats" className={CELL_META}>
                         <span className="flex flex-col max-lg:flex-row max-lg:gap-1">
@@ -582,6 +644,17 @@ export default function FinanceLoansPage() {
                               }}
                             >
                               Pay
+                            </Button>
+                          ) : null}
+                          {loan.payment_count > 0 ? (
+                            <Button
+                              variant="ghost"
+                              className="px-3"
+                              ariaLabel={`Undo last payment to ${loan.lender}`}
+                              disabled={undoLoadingId === loan.id}
+                              onClick={() => void startUndo(loan)}
+                            >
+                              Undo
                             </Button>
                           ) : null}
                           <Link
@@ -728,6 +801,25 @@ export default function FinanceLoansPage() {
             if (editingLoan === null) addMutation.mutate(input as LoanInput);
             else editMutation.mutate({ id: editingLoan.id, input });
           }}
+        />
+      ) : null}
+      {reversing !== null ? (
+        <ConfirmDialog
+          open
+          title={`Reverse payment to ${reversing.loan.lender}?`}
+          message={reversalMessage(reversing.loan, reversing.payment)}
+          confirmLabel="Reverse payment"
+          pending={reverseMutation.isPending}
+          error={reverseError}
+          onCancel={() => {
+            if (!reverseMutation.isPending) setReversing(null);
+          }}
+          onConfirm={() =>
+            reverseMutation.mutate({
+              loanId: reversing.loan.id,
+              paymentId: reversing.payment.id,
+            })
+          }
         />
       ) : null}
       {deletingLoan !== null ? (

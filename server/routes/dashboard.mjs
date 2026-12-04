@@ -1,4 +1,5 @@
 import { LOAN_AMOUNT_DUE_SQL } from "../loan-math.mjs";
+import { billDue, loanDue } from "../overdue.mjs";
 import {
   addDays,
   datesBetween,
@@ -134,11 +135,15 @@ export function registerDashboardRoutes(app, { db }) {
       0,
     );
 
-    const unpaidBills = (
-      await db.get(
-        "SELECT COALESCE(SUM(amount_cents), 0)::int AS v FROM bills WHERE paid = 0",
-      )
-    ).v;
+    // Unpaid bills include their missed cycles (overdue.mjs): a bill unpaid
+    // for three cycles owes three amounts, not one.
+    const unpaidBillRows = await db.all(
+      "SELECT id, name, amount_cents, due_date, due_day, frequency, end_date FROM bills WHERE paid = 0",
+    );
+    const unpaidBills = unpaidBillRows.reduce(
+      (sum, bill) => sum + billDue(bill, date).total_due_cents,
+      0,
+    );
     const unpaidPayables = (
       await db.get(
         "SELECT COALESCE(SUM(amount_cents), 0)::int AS v FROM payables WHERE paid = 0",
@@ -171,19 +176,21 @@ export function registerDashboardRoutes(app, { db }) {
     ).v;
 
     const cutoff = addDays(date, 7);
+    const cycleFields = (due, installment) => ({
+      amount_cents: due.total_due_cents,
+      cycles: due.cycles_due,
+      installment_cents: installment,
+    });
     const dateMs = Date.parse(`${date}T00:00:00Z`);
     const daysUntil = (dueDate) =>
       Math.round((Date.parse(`${dueDate}T00:00:00Z`) - dateMs) / 86400000);
+    // MISSED CYCLES: amount_cents is what is really owed now, one
+    // installment per cycle that has come due (cycles), see overdue.mjs.
     const upcomingDues = [
-      ...(
-        await db.all(
-          "SELECT name, amount_cents, due_date FROM bills WHERE paid = 0 AND due_date <= ?",
-          [cutoff],
-        )
-      ).map((bill) => ({
+      ...unpaidBillRows.filter((bill) => bill.due_date <= cutoff).map((bill) => ({
         kind: "bill",
         label: bill.name,
-        amount_cents: bill.amount_cents,
+        ...cycleFields(billDue(bill, date), bill.amount_cents),
         due: bill.due_date,
         overdue: bill.due_date < date,
         days_until: daysUntil(bill.due_date),
@@ -198,6 +205,8 @@ export function registerDashboardRoutes(app, { db }) {
         kind: "payable",
         label: payable.label,
         amount_cents: payable.amount_cents,
+        cycles: 1,
+        installment_cents: payable.amount_cents,
         due: payable.due_date,
         overdue: payable.due_date < date,
         days_until: daysUntil(payable.due_date),
@@ -205,15 +214,15 @@ export function registerDashboardRoutes(app, { db }) {
       })),
       ...(
         await db.all(
-          `SELECT lender, ${LOAN_AMOUNT_DUE_SQL} AS amount_due_cents, due_date FROM loans WHERE balance_cents > 0 AND due_date <= ?`,
+          `SELECT lender, ${LOAN_AMOUNT_DUE_SQL} AS amount_due_cents, balance_cents, installment_cents, due_date, due_day, frequency, end_date FROM loans WHERE balance_cents > 0 AND due_date <= ?`,
           [cutoff],
         )
       ).map((loan) => ({
         kind: "loan",
         label: loan.lender,
-        // What is still owed this cycle: never more than the balance, and
-        // net of partial payments already made toward the installment.
-        amount_cents: loan.amount_due_cents,
+        // What is still owed: the rest of this cycle plus one installment
+        // per later missed cycle, never more than the balance.
+        ...cycleFields(loanDue(loan, date), loan.installment_cents),
         due: loan.due_date,
         overdue: loan.due_date < date,
         days_until: daysUntil(loan.due_date),
@@ -229,6 +238,8 @@ export function registerDashboardRoutes(app, { db }) {
         kind: due.kind,
         label: due.label,
         amount_cents: due.amount_cents,
+        cycles: due.cycles,
+        installment_cents: due.installment_cents,
         due: due.due,
         overdue: due.overdue,
         days_until: due.days_until,

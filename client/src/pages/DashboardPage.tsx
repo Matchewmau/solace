@@ -8,6 +8,7 @@ import {
   type UpcomingDue,
 } from "../api/dashboard";
 import { formatPeso } from "../lib/formatPeso";
+import { missedCyclesText } from "../lib/cycles";
 import { Bars } from "../components/charts";
 import {
   Badge,
@@ -320,7 +321,12 @@ function attentionItems(data: Dashboard): AttentionItem[] {
       key: `due-${due.kind}-${due.label}-${due.due}-${index}`,
       to: KIND_LEDGER[due.kind],
       title: due.label,
-      meta: `${KIND_LABEL[due.kind]}, due ${due.due}`,
+      meta: [
+        `${KIND_LABEL[due.kind]}, due ${due.due}`,
+        missedCyclesText(due.cycles, due.installment_cents),
+      ]
+        .filter(Boolean)
+        .join(", "),
       amount: formatPeso(due.amount_cents),
       badge: {
         text: daysLabel(due.days_until),
