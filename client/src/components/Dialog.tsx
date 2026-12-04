@@ -107,7 +107,10 @@ export const DIALOG_PANEL_CLASS =
  * Title row shared by Dialog and BottomSheet. It sticks to the top of the
  * scrolling panel so the close control stays reachable on long forms.
  * The negative margins cancel the panel padding so the sticky band runs
- * edge to edge on the surface colour.
+ * edge to edge on the surface colour. Chrome measures a sticky `top` from
+ * the scroll container's CONTENT edge (inside its padding), so `top` must
+ * cancel the panel padding too; with `top-0` the header is pushed down by
+ * the padding and covers the first line of the body.
  */
 export function DialogHeader({
   title,
@@ -119,7 +122,7 @@ export function DialogHeader({
   closeLabel?: string;
 }) {
   return (
-    <header className="sticky top-0 z-10 -mx-5 -mt-5 mb-4 flex items-start justify-between gap-3 bg-surface px-5 pt-5 pb-2 sm:-mx-6 sm:-mt-6 sm:px-6 sm:pt-6">
+    <header className="sticky -top-5 z-10 -mx-5 -mt-5 mb-4 flex items-start justify-between gap-3 bg-surface px-5 pt-5 pb-2 sm:-top-6 sm:-mx-6 sm:-mt-6 sm:px-6 sm:pt-6">
       <h2 className="min-w-0 pt-1.5 text-xl font-semibold break-words">
         {title}
       </h2>
