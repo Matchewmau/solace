@@ -16,8 +16,10 @@ describe("vercel routing config", () => {
       source: "/api/:path*",
       destination: "/api/[...path]",
     });
+    // /assets/ is excluded so a stale hashed chunk 404s instead of getting
+    // index.html back (the client then reloads to pick up the new deploy).
     expect(rewrites.at(-1)).toEqual({
-      source: "/((?!api/).*)",
+      source: "/((?!api/|assets/).*)",
       destination: "/index.html",
     });
   });

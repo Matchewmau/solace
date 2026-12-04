@@ -10,6 +10,7 @@ import LoginPage from "./pages/LoginPage";
 import { AuthedLayout } from "./components/AppHeader";
 import { useAuth } from "./components/AuthProvider";
 import { RouteFallback, SessionFallback } from "./components/RouteFallback";
+import { NotFoundPage, RouteError } from "./components/RouteError";
 
 /**
  * Binding route table for Tasks 7, 9–14.
@@ -80,73 +81,85 @@ const ShowcaseFallbackRoute = (
 );
 
 export const routes: RouteObject[] = [
-  { path: "/login", element: <LoginPage /> },
+  {
+    path: "/login",
+    element: <LoginPage />,
+    errorElement: <RouteError variant="screen" />,
+  },
   {
     element: <RequireAuth />,
+    errorElement: <RouteError variant="screen" />,
     children: [
       {
         element: <AuthedLayout />,
         children: [
-          { path: "/", element: <Navigate to="/dashboard" replace /> },
           {
-            path: "/dashboard",
-            element: withBrandFallback(<DashboardPage />, DashboardFallback),
+            // Render-time and lazy-chunk errors show inside the rail so
+            // navigation keeps working (see RouteError).
+            errorElement: <RouteError />,
+            children: [
+              { path: "/", element: <Navigate to="/dashboard" replace /> },
+              {
+                path: "/dashboard",
+                element: withBrandFallback(<DashboardPage />, DashboardFallback),
+              },
+              { path: "/menu", element: withBrandFallback(<MenuPage />, MenuFallback) },
+              { path: "/pos", element: <PosPage /> },
+              { path: "/today", element: <TodayPage /> },
+              { path: "/history", element: <HistoryPage /> },
+              {
+                path: "/guide",
+                element: withBrandFallback(<GuidePage />, GuideFallback),
+              },
+              { path: "/inventory", element: <InventoryPage /> },
+              { path: "/inventory/history", element: <InventoryHistoryPage /> },
+              {
+                path: "/finance",
+                element: withBrandFallback(<FinancePage />, FinanceFallback),
+              },
+              {
+                path: "/finance/history",
+                element: withBrandFallback(
+                  <FinanceHistoryPage />,
+                  FinanceFallback,
+                ),
+              },
+              {
+                path: "/finance/bills",
+                element: withBrandFallback(<FinanceBillsPage />, FinanceFallback),
+              },
+              {
+                path: "/finance/expenses",
+                element: withBrandFallback(
+                  <FinanceExpensesPage />,
+                  FinanceFallback,
+                ),
+              },
+              {
+                path: "/finance/payables",
+                element: withBrandFallback(
+                  <FinancePayablesPage />,
+                  FinanceFallback,
+                ),
+              },
+              {
+                path: "/finance/salaries",
+                element: withBrandFallback(
+                  <FinanceSalariesPage />,
+                  FinanceFallback,
+                ),
+              },
+              {
+                path: "/finance/loans",
+                element: withBrandFallback(<FinanceLoansPage />, FinanceFallback),
+              },
+              {
+                path: "/showcase",
+                element: withBrandFallback(<ShowcasePage />, ShowcaseFallbackRoute),
+              },
+              { path: "*", element: <NotFoundPage /> },
+            ],
           },
-          { path: "/menu", element: withBrandFallback(<MenuPage />, MenuFallback) },
-          { path: "/pos", element: <PosPage /> },
-          { path: "/today", element: <TodayPage /> },
-          { path: "/history", element: <HistoryPage /> },
-          {
-            path: "/guide",
-            element: withBrandFallback(<GuidePage />, GuideFallback),
-          },
-          { path: "/inventory", element: <InventoryPage /> },
-          { path: "/inventory/history", element: <InventoryHistoryPage /> },
-          {
-            path: "/finance",
-            element: withBrandFallback(<FinancePage />, FinanceFallback),
-          },
-          {
-            path: "/finance/history",
-            element: withBrandFallback(
-              <FinanceHistoryPage />,
-              FinanceFallback,
-            ),
-          },
-          {
-            path: "/finance/bills",
-            element: withBrandFallback(<FinanceBillsPage />, FinanceFallback),
-          },
-          {
-            path: "/finance/expenses",
-            element: withBrandFallback(
-              <FinanceExpensesPage />,
-              FinanceFallback,
-            ),
-          },
-          {
-            path: "/finance/payables",
-            element: withBrandFallback(
-              <FinancePayablesPage />,
-              FinanceFallback,
-            ),
-          },
-          {
-            path: "/finance/salaries",
-            element: withBrandFallback(
-              <FinanceSalariesPage />,
-              FinanceFallback,
-            ),
-          },
-          {
-            path: "/finance/loans",
-            element: withBrandFallback(<FinanceLoansPage />, FinanceFallback),
-          },
-          {
-            path: "/showcase",
-            element: withBrandFallback(<ShowcasePage />, ShowcaseFallbackRoute),
-          },
-          { path: "*", element: <Navigate to="/dashboard" replace /> },
         ],
       },
     ],

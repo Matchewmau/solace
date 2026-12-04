@@ -39,6 +39,8 @@ const EAGER_CHAIN = [
   "./PaySheet.tsx",
   "./icons.tsx",
   "./RouteFallback.tsx",
+  "./RouteError.tsx",
+  "./AppErrorBoundary.tsx",
   "./AuthProvider.tsx",
 ];
 
